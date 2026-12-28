@@ -7288,8 +7288,10 @@ static VkResult pvr_setup_descriptor_mappings(
    uint64_t *qword_buffer;
    VkResult result;
 
-   if (!pds_info->data_size_in_dwords)
+   if (!pds_info->data_size_in_dwords) {
+      *descriptor_data_offset_out = 0;
       return VK_SUCCESS;
+   }
 
    result = pvr_arch_cmd_buffer_alloc_mem(
       cmd_buffer,
@@ -7677,10 +7679,9 @@ static VkResult pvr_setup_descriptor_mappings(
          }
 
          case PVR_BUFFER_TYPE_SPILL_INFO: {
-            unsigned spill_block_size =
+            assert(data->common.spilled_temps);
+            const unsigned spill_block_size =
                data->common.spilled_temps * sizeof(uint32_t);
-            spill_block_size = spill_block_size ? spill_block_size
-                                                : sizeof(uint32_t);
 
             size_t total_spill_mem_size =
                spill_block_size * rogue_get_total_instance_count(dev_info);
