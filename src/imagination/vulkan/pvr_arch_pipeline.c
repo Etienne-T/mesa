@@ -961,7 +961,8 @@ static void pvr_postprocess_shader_data(pco_data *data,
                                         nir_shader *nir,
                                         const void *pCreateInfo,
                                         struct vk_pipeline_layout *layout,
-                                        struct usc_mrt_setup *setup);
+                                        struct usc_mrt_setup *setup,
+                                        bool a7_graphics);
 
 struct lower_ycbcr_state {
    uint32_t set_layout_count;
@@ -1062,7 +1063,8 @@ static VkResult pvr_compute_pipeline_compile(
             &ycbcr_state);
    pco_lower_nir(pco_ctx, nir, &shader_data);
    pco_postprocess_nir(pco_ctx, nir, &shader_data);
-   pvr_postprocess_shader_data(&shader_data, nir, pCreateInfo, layout, NULL);
+   pvr_postprocess_shader_data(
+      &shader_data, nir, pCreateInfo, layout, NULL, false);
 
    cs = pco_trans_nir(pco_ctx, nir, &shader_data, shader_mem_ctx);
    if (!cs) {
@@ -2612,9 +2614,40 @@ static void pvr_init_descriptors(pco_data *data,
    }
 }
 
+/* Stay within the direct register range on A7. */
+#define PVR_A7_MAX_SHAREDS (ROGUE_MAX_REG_OFFSET + 1U)
+
+/* Shadow comparison and gather need the extra sampler words. */
+static bool pvr_a7_needs_sampler_tail(nir_shader *nir,
+                                      unsigned set,
+                                      unsigned binding)
+{
+   nir_foreach_function_impl (impl, nir) {
+      nir_foreach_block (block, impl) {
+         nir_foreach_instr (instr, block) {
+            if (instr->type != nir_instr_type_intrinsic)
+               continue;
+
+            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+            if (intr->intrinsic != nir_intrinsic_load_smp_meta_pco &&
+                !(intr->intrinsic == nir_intrinsic_load_smp_state_pco &&
+                  nir_intrinsic_flags(intr)))
+               continue;
+
+            if (nir_intrinsic_desc_set(intr) == set &&
+                nir_intrinsic_binding(intr) == binding)
+               return true;
+         }
+      }
+   }
+
+   return false;
+}
+
 static void pvr_setup_descriptors(pco_data *data,
                                   nir_shader *nir,
-                                  struct vk_pipeline_layout *layout)
+                                  struct vk_pipeline_layout *layout,
+                                  bool compact)
 {
    mesa_shader_stage stage = nir->info.stage;
 
@@ -2640,9 +2673,13 @@ static void pvr_setup_descriptors(pco_data *data,
       if (!desc_set_data->used)
          continue;
 
+      /* A snapshot cannot see later updates to inline uniform blocks. */
+      const bool pack =
+         compact && !(set_layout->flags &
+                      VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT);
+
       desc_set_range->start = data->common.shareds;
-      desc_set_range->count = desc_set_size_dw;
-      data->common.shareds += desc_set_size_dw;
+      desc_set_range->count = pack ? 0 : desc_set_size_dw;
 
       for (unsigned binding = 0; binding < set_layout->binding_count;
            ++binding) {
@@ -2654,15 +2691,30 @@ static void pvr_setup_descriptors(pco_data *data,
          if (layout_binding->offset == ~0)
             continue;
 
+         if (pack && !binding_data->used) {
+            binding_data->range = (pco_range){ 0 };
+            continue;
+         }
+
+         unsigned stride = layout_binding->stride;
+         if (pack && binding_data->is_img_smp &&
+             !pvr_a7_needs_sampler_tail(nir, desc_set, binding)) {
+            stride = offsetof(struct pvr_combined_image_sampler_descriptor,
+                              sampler.meta);
+         }
+
+         const unsigned offset =
+            pack ? desc_set_range->count : layout_binding->offset / 4;
          binding_data->range = (pco_range){
-            .start = desc_set_range->start +
-                     (layout_binding->offset / sizeof(uint32_t)),
-            .count =
-               (layout_binding->stride * layout_binding->descriptor_count) /
-               sizeof(uint32_t),
-            .stride = layout_binding->stride / sizeof(uint32_t),
+            .start = desc_set_range->start + offset,
+            .count = (stride * layout_binding->descriptor_count) / 4,
+            .stride = stride / 4,
          };
+         if (pack)
+            desc_set_range->count += binding_data->range.count;
       }
+
+      data->common.shareds += desc_set_range->count;
    }
 
    /* Allocate shareds for the dynamic descriptors. */
@@ -2874,7 +2926,8 @@ static void pvr_postprocess_shader_data(pco_data *data,
                                         nir_shader *nir,
                                         const void *pCreateInfo,
                                         struct vk_pipeline_layout *layout,
-                                        struct usc_mrt_setup *mrt_setup)
+                                        struct usc_mrt_setup *mrt_setup,
+                                        bool a7_graphics)
 {
    const VkGraphicsPipelineCreateInfo *pGraphicsCreateInfo = pCreateInfo;
 
@@ -2924,7 +2977,13 @@ static void pvr_postprocess_shader_data(pco_data *data,
       UNREACHABLE("");
    }
 
-   pvr_setup_descriptors(data, nir, layout);
+   const unsigned first = data->common.shareds;
+   pvr_setup_descriptors(data, nir, layout, false);
+   if (a7_graphics && data->common.shareds > PVR_A7_MAX_SHAREDS) {
+      /* Recompute every following range, including preloads and spills. */
+      data->common.shareds = first;
+      pvr_setup_descriptors(data, nir, layout, true);
+   }
 
    /* TODO: common things, like large constants being put into shareds. */
 }
@@ -3408,12 +3467,25 @@ pvr_graphics_pipeline_compile(struct pvr_device *const device,
                                   nir_shaders[stage],
                                   pCreateInfo,
                                   layout,
-                                  &mrt_setup);
+                                  &mrt_setup,
+                                  a7);
       /* the A7: no fs_meta shared register (g3_fs_meta_const()), so no PDS DMA of it */
       if (a7 && stage == MESA_SHADER_FRAGMENT && shader_data[stage].fs.meta.count) {
          if (shader_data[stage].fs.meta.start + 1 == shader_data[stage].common.shareds)
             shader_data[stage].common.shareds--;
          shader_data[stage].fs.meta.count = 0;
+      }
+
+      if (a7 && shader_data[stage].common.shareds > PVR_A7_MAX_SHAREDS) {
+         mesa_loge("pvr/g3: %s needs %u shared registers (limit %u)",
+                   mesa_shader_stage_name(stage),
+                   shader_data[stage].common.shareds,
+                   PVR_A7_MAX_SHAREDS);
+         pvr_pipeline_destroy_shader_data(&shader_data[MESA_SHADER_VERTEX], true);
+         pvr_pipeline_destroy_shader_data(&shader_data[MESA_SHADER_FRAGMENT], false);
+         /* This compiler limit cannot be fixed by retrying allocation. */
+         result = vk_error(device, VK_ERROR_UNKNOWN);
+         goto err_free_build_context;
       }
    }
 
