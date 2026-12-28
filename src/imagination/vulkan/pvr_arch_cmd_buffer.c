@@ -7269,6 +7269,48 @@ static VkResult pvr_flush_push_descriptors(
    return VK_SUCCESS;
 }
 
+/* Each stage gets its own copy for a single PDS DMA. */
+static VkResult
+pvr_a7_pack_descriptors(struct pvr_cmd_buffer *cmd_buffer,
+                        const struct pvr_descriptor_set *set,
+                        const pco_descriptor_set_data *data,
+                        pvr_dev_addr_t *addr)
+{
+   struct pvr_suballoc_bo *bo;
+   VkResult result = pvr_arch_cmd_buffer_alloc_mem(
+      cmd_buffer,
+      cmd_buffer->device->heaps.general_heap,
+      PVR_DW_TO_BYTES(data->range.count),
+      &bo);
+   if (result != VK_SUCCESS)
+      return result;
+
+   uint32_t *words = pvr_bo_suballoc_get_map_addr(bo);
+   for (unsigned i = 0; i < data->binding_count; ++i) {
+      const struct pvr_descriptor_set_layout_binding *binding =
+         &set->layout->bindings[i];
+      const pco_range *range = &data->bindings[i].range;
+      if (binding->offset == ~0U || !range->count)
+         continue;
+
+      const uint8_t *src = (const uint8_t *)set->mapping + binding->offset;
+      uint32_t *dst = words + (range->start - data->range.start);
+      if (range->stride == binding->stride / 4) {
+         /* Includes inline uniform blocks, whose byte stride rounds to 0. */
+         memcpy(dst, src, PVR_DW_TO_BYTES(range->count));
+      } else {
+         for (unsigned e = 0; e < binding->descriptor_count; ++e) {
+            memcpy(dst + e * range->stride,
+                   src + e * binding->stride,
+                   PVR_DW_TO_BYTES(range->stride));
+         }
+      }
+   }
+
+   *addr = bo->dev_addr;
+   return VK_SUCCESS;
+}
+
 static VkResult pvr_setup_descriptor_mappings(
    struct pvr_cmd_buffer *const cmd_buffer,
    enum pvr_stage_allocation stage,
@@ -7356,6 +7398,18 @@ static VkResult pvr_setup_descriptor_mappings(
          assert(descriptor_set);
 
          desc_set_addr = descriptor_set->dev_addr;
+         const pco_descriptor_set_data *set = &data->common.desc_sets[desc_set];
+         if (PVR_HAS_FEATURE(dev_info, apple_g3) &&
+             stage != PVR_STAGE_ALLOCATION_COMPUTE &&
+             PVR_DW_TO_BYTES(set->range.count) < descriptor_set->layout->size) {
+            result = pvr_a7_pack_descriptors(cmd_buffer,
+                                             descriptor_set,
+                                             set,
+                                             &desc_set_addr);
+            if (result != VK_SUCCESS)
+               return result;
+         }
+
          PVR_WRITE(qword_buffer,
                    desc_set_addr.addr,
                    desc_set_entry->const_offset,
