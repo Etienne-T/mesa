@@ -1011,10 +1011,12 @@ void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
    }
 
    if (data->common.null_descriptor) {
-      NIR_PASS(_,
-               nir,
-               pco_nir_lower_null_descriptors,
-               pco_nir_lower_null_descriptor_all);
+      pco_nir_lower_null_descriptor_options options =
+         pco_nir_lower_null_descriptor_all;
+      if (data->common.mask_sampled_images)
+         options |= pco_nir_mask_sampled_images;
+
+      NIR_PASS(_, nir, pco_nir_lower_null_descriptors, options);
    }
 
    data->common.fetch_point_sampler =

@@ -2940,6 +2940,7 @@ static void pvr_early_init_shader_data(pco_data *data,
       device->vk.enabled_features.robustBufferAccess;
 
    data->common.null_descriptor = device->vk.enabled_features.nullDescriptor;
+   data->common.mask_sampled_images = device->null_state.mask_sampled_images;
 
    data->common.image_2d_view_of_3d =
       device->vk.enabled_features.image2DViewOf3D;

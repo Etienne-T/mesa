@@ -68,7 +68,7 @@ static bool lower_load_vulkan_descriptor(nir_builder *b,
    return true;
 }
 
-static nir_def *array_elem_from_deref(nir_builder *b, nir_deref_instr *deref)
+nir_def *pco_nir_array_elem_from_deref(nir_builder *b, nir_deref_instr *deref)
 {
    nir_def *array_elem = nir_imm_int(b, 0);
    if (deref->deref_type != nir_deref_type_var) {
@@ -108,7 +108,7 @@ static bool lower_tex_deref_to_binding(nir_builder *b,
    assert(var);
    unsigned desc_set = var->data.descriptor_set;
    unsigned binding = var->data.binding;
-   nir_def *elem = array_elem_from_deref(b, deref);
+   nir_def *elem = pco_nir_array_elem_from_deref(b, deref);
 
    set_resource_used(common, desc_set, binding);
 
@@ -207,7 +207,7 @@ lower_image_derefs(nir_builder *b, nir_intrinsic_instr *intr, pco_data *data)
       onchip &= !is_stencil;
 
       if (onchip) {
-         nir_def *elem = array_elem_from_deref(b, deref);
+         nir_def *elem = pco_nir_array_elem_from_deref(b, deref);
          nir_def *index = nir_vec4(b,
                                    nir_imm_int(b, desc_set),
                                    nir_imm_int(b, binding),
@@ -229,7 +229,7 @@ lower_image_derefs(nir_builder *b, nir_intrinsic_instr *intr, pco_data *data)
       data->common.uses.point_sampler = true;
    }
 
-   nir_def *elem = array_elem_from_deref(b, deref);
+   nir_def *elem = pco_nir_array_elem_from_deref(b, deref);
    nir_def *index =
       nir_vec3(b, nir_imm_int(b, desc_set), nir_imm_int(b, binding), elem);
 
@@ -255,7 +255,7 @@ static bool lower_is_null_descriptor(nir_builder *b, nir_intrinsic_instr *intr)
    assert(var);
    unsigned desc_set = var->data.descriptor_set;
    unsigned binding = var->data.binding;
-   nir_def *elem = array_elem_from_deref(b, deref);
+   nir_def *elem = pco_nir_array_elem_from_deref(b, deref);
 
    uint32_t desc_set_binding = pco_pack_desc(desc_set, binding);
    nir_def *index = nir_vec2(b, nir_imm_int(b, desc_set_binding), elem);

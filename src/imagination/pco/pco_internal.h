@@ -1897,8 +1897,12 @@ typedef enum {
    pco_nir_lower_null_descriptor_image = (1 << 3),
 
    pco_nir_lower_null_descriptor_all = BITFIELD_MASK(4),
+   pco_nir_mask_sampled_images = (1 << 4),
 } pco_nir_lower_null_descriptor_options;
 
+struct nir_builder;
+nir_def *pco_nir_array_elem_from_deref(struct nir_builder *b,
+                                       nir_deref_instr *deref);
 bool pco_nir_lower_null_descriptors(
    nir_shader *shader,
    pco_nir_lower_null_descriptor_options options);

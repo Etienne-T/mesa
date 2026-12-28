@@ -723,6 +723,34 @@ static VkResult pvr_init_null_pages(struct pvr_device *device)
    if (result != VK_SUCCESS)
       return result;
 
+   /* Decide the descriptor layout once for both the writers and PCO.
+    * Only sampled descriptors can borrow the unused Z slice as a mask.
+    */
+   if (PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g3) &&
+       device->vk.enabled_features.nullDescriptor &&
+       !device->vk.enabled_features.sampler2DViewOf3D) {
+      const struct pvr_texture_state_info info = {
+         .format = VK_FORMAT_R8G8B8A8_UNORM,
+         .mem_layout = PVR_MEMLAYOUT_TWIDDLED,
+         .type = VK_IMAGE_VIEW_TYPE_2D,
+         .aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
+         .tex_state_type = PVR_TEXTURE_STATE_SAMPLE,
+         .extent = { 1, 1, 1 },
+         .array_size = 1,
+         .mip_levels = 1,
+         .sample_count = 1,
+         .swizzle = { PIPE_SWIZZLE_0, PIPE_SWIZZLE_0,
+                      PIPE_SWIZZLE_0, PIPE_SWIZZLE_0 },
+         .addr = device->null_state.zero_bo->vma->dev_addr,
+      };
+      result = pvr_arch_pack_tex_state(device, &info,
+                                       &device->null_state.sampled_image);
+      if (result != VK_SUCCESS)
+         goto err_free_zero_buffer;
+
+      device->null_state.mask_sampled_images = true;
+   }
+
    /* Create a null page for writes. */
    result = pvr_bo_alloc(device,
                          device->heaps.general_heap,

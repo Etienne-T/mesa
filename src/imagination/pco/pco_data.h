@@ -252,6 +252,7 @@ typedef struct _pco_common_data {
 
    bool robust_buffer_access;
    bool null_descriptor;
+   bool mask_sampled_images;
    bool image_2d_view_of_3d;
    bool sampler_2d_view_of_3d;
    bool image_sliced_view_of_3d;
