@@ -588,7 +588,11 @@ static VkResult pvr_pds_descriptor_program_create_and_upload(
       };
    }
 
-   if (data->common.spill_info.count > 0) {
+   /* Register allocation has finished. Only a shader that actually
+    * spilled reads the address and stride from the reserved shareds.
+    */
+   if (data->common.spilled_temps) {
+      assert(data->common.spill_info.count == 3);
       program.buffers[program.buffer_count++] = (struct pvr_pds_buffer){
          .type = PVR_BUFFER_TYPE_SPILL_INFO,
          .size_in_dwords = data->common.spill_info.count,
@@ -2821,14 +2825,12 @@ static void pvr_setup_descriptors(pco_data *data,
       data->common.shareds += ROGUE_NUM_TEXSTATE_DWORDS;
    }
 
-   if (true || data->common.spilled_temps) {
-      data->common.spill_info = (pco_range){
-         .start = data->common.shareds,
-         .count = 3,
-      };
-
-      data->common.shareds += 3;
-   }
+   /* Reserve a stable range before register allocation can insert spills. */
+   data->common.spill_info = (pco_range){
+      .start = data->common.shareds,
+      .count = 3,
+   };
+   data->common.shareds += 3;
 
    if (data->common.scratch) {
       data->common.scratch_info = (pco_range){
