@@ -136,7 +136,9 @@ st_prepare_draw(struct gl_context *ctx, const st_state_bitset state_mask)
    st_invalidate_readpix_cache(st);
 
    /* Validate state. */
-   st_validate_state(st, state_mask);
+   st_validate_state_impl(st, state_mask);
+   if (unlikely(st->state.opaque_target || st->state.blend_elided))
+      st_update_draw_blend(st);
    st_context_add_work(st);
 }
 

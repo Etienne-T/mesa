@@ -193,6 +193,8 @@ struct st_context
     */
    struct {
       struct pipe_blend_state               blend;
+      bool opaque_target;
+      bool blend_elided;
       struct pipe_depth_stencil_alpha_state depth_stencil;
       struct pipe_rasterizer_state          rasterizer;
       struct pipe_sampler_state vert_samplers[PIPE_MAX_SAMPLERS];

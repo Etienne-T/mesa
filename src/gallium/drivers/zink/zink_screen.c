@@ -738,6 +738,8 @@ zink_init_screen_caps(struct zink_screen *screen)
     * 1/w plane is the constant 1.0). The A8 has no captured no-perspective iterator, and a refused blit shader
     * failed every glReadPixels from an XRGB8888 (BGRX) buffer: the desktop's GPU probe. */
    caps->prefer_persp = screen->is_g5p_a8;
+   caps->prefer_opaque_draws =
+      debug_get_bool_option("ZINK_OPAQUE_DRAWS", screen->is_g3);
    caps->throttle_frames = screen->frames_in_flight;
 
    /* Vulkan spec says the builtins count, so make GL count them towards
