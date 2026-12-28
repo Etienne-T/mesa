@@ -85,7 +85,8 @@ static bool lower_tex_query_basic(nir_builder *b,
    switch (tex->op) {
    case nir_texop_query_levels:
       data->common.uses.usclib = true;
-      new_def = usclib_tex_state_levels(b, tex_state);
+      new_def = usclib_tex_state_levels(
+         b, tex_state, nir_imm_bool(b, PVR_HAS_FEATURE(dev_info, apple_g3)));
       break;
 
    case nir_texop_texture_samples:
