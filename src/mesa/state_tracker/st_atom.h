@@ -66,6 +66,9 @@ st_setup_current_user(struct st_context *st,
                       struct pipe_vertex_buffer *vbuffer, unsigned *num_vbuffers);
 
 void
+st_update_draw_blend(struct st_context *st);
+
+void
 st_init_update_array(struct st_context *st);
 
 struct pipe_vertex_state *

@@ -118,7 +118,7 @@ st_point_size_per_vertex(struct gl_context *ctx)
 }
 
 static inline void
-st_validate_state(struct st_context *st, const st_state_bitset pipeline_state_mask)
+st_validate_state_impl(struct st_context *st, const st_state_bitset pipeline_state_mask)
 {
    struct gl_context *ctx = st->ctx;
 
@@ -142,6 +142,15 @@ st_validate_state(struct st_context *st, const st_state_bitset pipeline_state_ma
             st->update_functions[w * BITSET_WORDBITS + b](st);
       }
    }
+}
+
+/* Bitmap, DrawPixels and DrawTex substitute their own shaders. */
+static inline void
+st_validate_state(struct st_context *st, const st_state_bitset mask)
+{
+   if (st->state.blend_elided && BITSET_TEST(mask, ST_NEW_BLEND))
+      ST_SET_STATE(st->ctx->NewDriverState, ST_NEW_BLEND);
+   st_validate_state_impl(st, mask);
 }
 
 #ifdef __cplusplus

@@ -228,6 +228,14 @@ st_update_framebuffer_state( struct st_context *st )
    st->state.fb_num_layers = util_framebuffer_get_num_layers(&framebuffer);
    st->state.fb_num_cb = framebuffer.nr_cbufs;
 
+   enum pipe_format format = framebuffer.cbufs[0].format;
+   st->state.opaque_target =
+      st->screen->caps.prefer_opaque_draws && framebuffer.nr_cbufs == 1 &&
+      fb->_NumColorDrawBuffers == 1 && st->state.fb_num_samples <= 1 &&
+      !framebuffer.viewmask && !framebuffer.pls_enabled &&
+      (format == PIPE_FORMAT_B8G8R8A8_UNORM || format == PIPE_FORMAT_B8G8R8X8_UNORM ||
+       format == PIPE_FORMAT_R8G8B8A8_UNORM || format == PIPE_FORMAT_R8G8B8X8_UNORM);
+
    /* A window rotation change (the first frame on a re-oriented output) is
     * only discovered here, after the shader atoms of this draw ran with the
     * old rotation.  Re-select everything that depends on it now, so not even

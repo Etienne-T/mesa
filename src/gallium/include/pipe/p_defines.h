@@ -1102,6 +1102,8 @@ struct pipe_caps {
    bool mesh_shader;
    bool representative_fragment_test;
    bool prefer_persp;
+   /* Prefer disabling redundant blending over avoiding blend state changes. */
+   bool prefer_opaque_draws;
    bool blit_3d;
    bool glsl_bindless_handles_are_32bit;
    bool polygon_stipple;

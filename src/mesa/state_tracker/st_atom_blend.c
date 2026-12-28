@@ -354,7 +354,75 @@ st_update_blend( struct st_context *st )
          GL_ALPHA_TO_COVERAGE_DITHER_DISABLE_NV;
    }
 
+   st->state.blend_elided = false;
    cso_set_blend(st->cso_context, blend);
+}
+
+/* The fixed-function fragment generator uses these same packed combiners.
+ * Require every enabled stage to pass through the previous alpha. In
+ * particular, DOT3_RGBA replaces alpha regardless of the alpha combiner.
+ */
+static bool
+fixed_function_opaque(const struct gl_context *ctx)
+{
+   if (ctx->RenderMode != GL_RENDER || !ctx->FragmentProgram._TexEnvProgram ||
+       ctx->VertexProgram._VPMode != VP_MODE_FF || ctx->VertexProgram._Overriden ||
+       ctx->GeometryProgram._Current || ctx->TessEvalProgram._Current ||
+       ctx->MeshProgram._Current || ctx->Point.SmoothFlag ||
+       ctx->Line.SmoothFlag || ctx->Polygon.SmoothFlag ||
+       ctx->Multisample.SampleAlphaToCoverage || ctx->Multisample.SampleAlphaToOne ||
+       ctx->VertexProgram._VaryingInputs & (VERT_BIT_COLOR0 | VERT_BIT_MAT_ALL))
+      return false;
+
+   /* ffvertex_prog.c takes lit primary alpha from the diffuse material.
+    * With lighting off, ff_fragment_shader.c reads the current color.
+    */
+   if (ctx->Light.Enabled) {
+      if (ctx->Light.Model.TwoSide || ctx->Light.ColorMaterialEnabled ||
+          fui(ctx->Light.Material.Attrib[MAT_ATTRIB_FRONT_DIFFUSE][3]) != fui(1.0f))
+         return false;
+   } else if (fui(ctx->Current.Attrib[VERT_ATTRIB_COLOR0][3]) != fui(1.0f)) {
+      return false;
+   }
+
+   u_foreach_bit(i, ctx->Texture._EnabledCoordUnits) {
+      const struct gl_tex_env_combine_packed *c =
+         &ctx->Texture.FixedFuncUnit[i]._CurrentCombinePacked;
+      if (c->ModeRGB == TEXENV_MODE_DOT3_RGBA ||
+          c->ModeRGB == TEXENV_MODE_DOT3_RGBA_EXT ||
+          c->ModeA != TEXENV_MODE_REPLACE || c->ScaleShiftA ||
+          c->ArgsA[0].Source != TEXENV_SRC_PREVIOUS ||
+          c->ArgsA[0].Operand != TEXENV_OPR_ALPHA)
+         return false;
+   }
+   return true;
+}
+
+/* Recheck after validating the draw, even when only a material changed.
+ * Keep the application's blend description intact for the next transition.
+ */
+void
+st_update_draw_blend(struct st_context *st)
+{
+   const struct pipe_blend_state *blend = &st->state.blend;
+   const struct pipe_rt_blend_state *rt = &blend->rt[0];
+   bool opaque = st->state.opaque_target && rt->blend_enable &&
+                 !blend->logicop_enable && !blend->advanced_blend_func &&
+                 !blend->is_yuv && rt->colormask == PIPE_MASK_RGBA &&
+                 rt->rgb_func == PIPE_BLEND_ADD && rt->alpha_func == PIPE_BLEND_ADD &&
+                 rt->rgb_src_factor == PIPE_BLENDFACTOR_SRC_ALPHA &&
+                 rt->alpha_src_factor == PIPE_BLENDFACTOR_SRC_ALPHA &&
+                 rt->rgb_dst_factor == PIPE_BLENDFACTOR_INV_SRC_ALPHA &&
+                 rt->alpha_dst_factor == PIPE_BLENDFACTOR_INV_SRC_ALPHA &&
+                 fixed_function_opaque(st->ctx);
+   if (opaque == st->state.blend_elided)
+      return;
+
+   struct pipe_blend_state state = *blend;
+   if (opaque)
+      state.rt[0] = (struct pipe_rt_blend_state){.colormask = PIPE_MASK_RGBA};
+   cso_set_blend(st->cso_context, &state);
+   st->state.blend_elided = opaque;
 }
 
 void
