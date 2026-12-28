@@ -8648,13 +8648,21 @@ pvr_setup_isp_faces_and_control(struct pvr_cmd_buffer *const cmd_buffer,
 
    vk_optimize_depth_stencil_state(&ds_state, ds_aspects, true);
 
-   /* Convert to 4.4 fixed point format. */
-   line_width = util_unsigned_fixed(dynamic_state->rs.line.width, 4);
+   const struct pvr_physical_device *pdevice = cmd_buffer->device->pdevice;
+   if (obj_type == ROGUE_TA_OBJTYPE_LINE &&
+       PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3)) {
+      const float *range = pdevice->vk.properties.lineWidthRange;
+      float width = CLAMP(dynamic_state->rs.line.width, range[0], range[1]);
 
-   /* Subtract 1 to shift values from range [0=0,256=16] to [0=1/16,255=16].
-    * If 0 it stays at 0, otherwise we subtract 1.
-    */
-   line_width = (!!line_width) * (line_width - 1);
+      if (dynamic_state->rs.line.mode == VK_LINE_RASTERIZATION_MODE_BRESENHAM_KHR)
+         width = MAX2(1.0f, roundf(width));
+
+      line_width = lroundf(width * 16.0f);
+   } else {
+      line_width = util_unsigned_fixed(dynamic_state->rs.line.width, 4);
+      if (line_width)
+         line_width--;
+   }
 
    line_width = MIN2(line_width, ROGUE_TA_STATE_ISPA_POINTLINEWIDTH_SIZE_MAX);
 

@@ -1118,6 +1118,8 @@ static bool pvr_physical_device_get_properties(
    /* the A7: compute only, one task (32 lanes) per workgroup, Nx1x1 (g3/g3_compute.h) */
    if (PVR_HAS_FEATURE(dev_info, apple_g3)) {
       snprintf(properties->driverName, sizeof(properties->driverName), "Mesa PowerVR G3 (A7, compute only)");
+      /* ISPA.pointlinewidth is 4.4 for A7 lines and cannot hold 16. */
+      properties->lineWidthRange[1] = 15.0f;
       properties->maxComputeWorkGroupInvocations = 32U;
       properties->maxComputeWorkGroupSize[0] = 32U;
       properties->maxComputeWorkGroupSize[1] = 1U;
