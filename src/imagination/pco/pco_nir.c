@@ -915,6 +915,83 @@ static inline bool should_spill_shmem(const pco_ctx *ctx, unsigned shared_size)
    return ((float)shared_size / (float)max_shmem) > PCO_SHMEM_THRESHOLD;
 }
 
+/* Adapt G9P's tex_element_tree to either descriptor. Vulkan requires
+ * dynamically uniform indices here, so the branches preserve implicit
+ * derivatives and only sample the selected pair.
+ */
+static nir_def *a7_tex_tree(nir_builder *b,
+                            nir_tex_instr *tex,
+                            nir_def *index,
+                            unsigned lo,
+                            unsigned hi)
+{
+   if (hi - lo > 1) {
+      unsigned mid = (lo + hi) / 2;
+      /* Keep the tested two-element case as an equality. */
+      nir_push_if(b, mid == 1 ? nir_ieq_imm(b, index, 0)
+                              : nir_ult_imm(b, index, mid));
+      nir_def *x = a7_tex_tree(b, tex, index, lo, mid);
+      nir_push_else(b, NULL);
+      nir_def *y = a7_tex_tree(b, tex, index, mid, hi);
+      nir_pop_if(b, NULL);
+      return nir_if_phi(b, x, y);
+   }
+
+   nir_tex_instr *copy =
+      nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
+   for (unsigned i = 0; i < copy->num_srcs; ++i) {
+      nir_tex_src *src = &copy->src[i];
+      if (src->src_type != nir_tex_src_texture_deref &&
+          src->src_type != nir_tex_src_sampler_deref)
+         continue;
+
+      nir_deref_instr *d = nir_src_as_deref(src->src);
+      if (d->deref_type == nir_deref_type_array && d->arr.index.ssa == index) {
+         d = nir_build_deref_array_imm(b, nir_deref_instr_parent(d), lo);
+         src->src = nir_src_for_ssa(&d->def);
+      }
+   }
+   nir_builder_instr_insert(b, &copy->instr);
+   return &copy->def;
+}
+
+static bool a7_lower_tex_array(nir_builder *b, nir_tex_instr *tex, void *data)
+{
+   nir_deref_instr *descs[] = {
+      nir_get_tex_deref(tex, nir_tex_src_texture_deref),
+      nir_get_tex_deref(tex, nir_tex_src_sampler_deref),
+   };
+   nir_deref_instr *d = descs[*(unsigned *)data];
+   if (!d || d->deref_type != nir_deref_type_array ||
+       nir_src_is_const(d->arr.index) || tex->texture_non_uniform ||
+       tex->sampler_non_uniform)
+      return false;
+
+   /* A shared index must be in range for both bindings. Check both
+    * parents before replacing either source, including on the second pass.
+    */
+   const unsigned limit = 16; /* maxPerStageDescriptor{SampledImages,Samplers} */
+   unsigned len = limit;
+   for (unsigned i = 0; i < ARRAY_SIZE(descs); ++i) {
+      nir_deref_instr *a = descs[i];
+      if (!a || a->deref_type == nir_deref_type_var)
+         continue;
+      if (a->deref_type != nir_deref_type_array ||
+          nir_deref_instr_parent(a)->deref_type != nir_deref_type_var)
+         return false;
+
+      unsigned n = glsl_get_length(nir_deref_instr_parent(a)->type);
+      if (!n || n > limit)
+         return false;
+      if (a->arr.index.ssa == d->arr.index.ssa)
+         len = MIN2(len, n);
+   }
+
+   b->cursor = nir_before_instr(&tex->instr);
+   nir_def_replace(&tex->def, a7_tex_tree(b, tex, d->arr.index.ssa, 0, len));
+   return true;
+}
+
 /**
  * \brief Lowers a NIR shader.
  *
@@ -1010,12 +1087,26 @@ void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
       data->cs.global_shmem = true;
    }
 
+   /* Split images before null checks to give each guard a fixed address.
+    * Split independent samplers afterwards to share the guard per image.
+    */
+   bool split_tex = PVR_HAS_FEATURE(ctx->dev_info, apple_g3) &&
+                    (nir->info.stage == MESA_SHADER_VERTEX ||
+                     nir->info.stage == MESA_SHADER_FRAGMENT);
+   if (split_tex)
+      NIR_PASS(_, nir, nir_shader_tex_pass, a7_lower_tex_array,
+               nir_metadata_none, &(unsigned){ 0 });
+
    if (data->common.null_descriptor) {
       NIR_PASS(_,
                nir,
                pco_nir_lower_null_descriptors,
                pco_nir_lower_null_descriptor_all);
    }
+
+   if (split_tex)
+      NIR_PASS(_, nir, nir_shader_tex_pass, a7_lower_tex_array,
+               nir_metadata_none, &(unsigned){ 1 });
 
    data->common.fetch_point_sampler =
       PVR_HAS_FEATURE(ctx->dev_info, apple_g3);
