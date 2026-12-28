@@ -20,15 +20,15 @@
  * with it, never at the app's say.
  *
  * Here:
- *  - Stamps. Each queue owns one timeline syncobj. Every GPU job it submits
- *    (render, compute, query) also signals the next point of it, as one more
- *    sync op of the same SUBMIT_JOBS ioctl. A queue's points only grow, so the
- *    timeline's value is the point up to which all its jobs have completed.
- *    A command buffer records, per queue, the last point its jobs signal.
+ *  - Stamps. Stripe each queue's submissions (render, compute, query)
+ *    across private timelines. drm_syncobj_add_point walks the old chain
+ *    on every append. With N timelines a burst of B jobs adds at most
+ *    ceil(B / N) points to each chain, still in the SUBMIT_JOBS ioctl.
+ *    A command buffer records the last serial issued on each queue.
  *  - Command stream blocks. A primary command buffer's blocks, when it is reset
- *    or freed, go to the device's pending list with those points. They become
+ *    or freed, go to the device's pending list with those serials. They become
  *    free for reuse only after a query (one ioctl for all queues) shows every
- *    point reached; a never-submitted buffer's blocks are free at once. With no
+ *    serial reached; a never-submitted buffer's blocks are free at once. With no
  *    free block, a fresh one is allocated: reuse never waits. A reused block
  *    is zeroed, so the GPU sees exactly what a new BO holds. Secondary command
  *    buffers (linked from primaries) keep the plain free.
@@ -60,6 +60,7 @@ struct vk_sync;
  * whatever the count: the GPU may still read them) */
 #define PVR_G5P_REUSE_BLOCK_CAP 512
 #define PVR_G5P_REUSE_SYNC_CAP 64
+#define PVR_G5P_STAMP_TIMELINES 32U
 /* syncs reset together, at least */
 #define PVR_G5P_REUSE_SYNC_BATCH 32
 
@@ -68,8 +69,8 @@ struct pvr_g5p_reuse {
    struct list_head free_blocks; /* struct pvr_bo, by link */
    struct list_head pending;     /* struct pvr_g5p_retired */
    uint32_t free_count, pending_count;
-   /* each queue's stamp timeline (0: none) and its last queried value */
-   uint32_t stamp_syncobj[PVR_MAX_QUEUES];
+   /* Private timelines per queue and their common completed prefix. */
+   uint32_t stamp_syncobj[PVR_MAX_QUEUES][PVR_G5P_STAMP_TIMELINES];
    uint64_t completed[PVR_MAX_QUEUES];
 
    simple_mtx_t sync_mtx;
@@ -89,8 +90,7 @@ void pvr_g5p_reuse_finish(struct pvr_device *device);
 /* stamps */
 VkResult pvr_g5p_queue_stamp_init(struct pvr_device *device, struct pvr_queue *queue, uint32_t index);
 void pvr_g5p_queue_stamp_finish(struct pvr_device *device, struct pvr_queue *queue);
-/* the stamp the queue's next GPU job signals ({0} without reuse); after the
- * job was submitted, pvr_g5p_queue_stamp_issued() makes it the queue's last */
+/* Only advance the queue serial after a successful submit. */
 struct pvr_winsys_stamp pvr_g5p_queue_stamp_next(const struct pvr_queue *queue);
 void pvr_g5p_queue_stamp_issued(struct pvr_queue *queue, struct pvr_winsys_stamp stamp);
 

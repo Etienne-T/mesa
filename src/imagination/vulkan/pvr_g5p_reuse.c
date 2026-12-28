@@ -20,7 +20,7 @@
 #include "vk_sync.h"
 
 /* The command stream blocks retired by one command buffer, pending until
- * every queue's stamp timeline has reached its point. */
+ * every queue has completed its recorded serial. */
 struct pvr_g5p_retired {
    struct list_head link;
    struct list_head bos;
@@ -96,25 +96,24 @@ void pvr_g5p_reuse_finish(struct pvr_device *device)
 VkResult pvr_g5p_queue_stamp_init(struct pvr_device *device, struct pvr_queue *queue, uint32_t index)
 {
    struct pvr_g5p_reuse *r = device->g5p_reuse;
-   VkResult result;
 
    queue->g5p_index = index;
-   queue->g5p_stamp_syncobj = 0;
    queue->g5p_stamp_issued = 0;
    if (!r)
       return VK_SUCCESS;
 
    assert(index < PVR_MAX_QUEUES);
-   /* A queue without a stamp would leave its command buffers' blocks looking
-    * unsubmitted: no queue runs without one while reuse is on. */
-   result = device->ws->ops->stamp_create(device->ws, &queue->g5p_stamp_syncobj);
-   if (result != VK_SUCCESS)
-      return result;
+   uint32_t *handles = r->stamp_syncobj[index];
 
-   simple_mtx_lock(&r->mtx);
-   r->stamp_syncobj[index] = queue->g5p_stamp_syncobj;
-   r->completed[index] = 0;
-   simple_mtx_unlock(&r->mtx);
+   for (uint32_t i = 0; i < PVR_G5P_STAMP_TIMELINES; i++) {
+      VkResult result = device->ws->ops->stamp_create(device->ws, &handles[i]);
+      if (result != VK_SUCCESS) {
+         while (i)
+            device->ws->ops->stamp_destroy(device->ws, handles[--i]);
+         memset(handles, 0, sizeof(r->stamp_syncobj[index]));
+         return result;
+      }
+   }
    return VK_SUCCESS;
 }
 
@@ -122,30 +121,38 @@ void pvr_g5p_queue_stamp_finish(struct pvr_device *device, struct pvr_queue *que
 {
    struct pvr_g5p_reuse *r = device->g5p_reuse;
 
-   if (!r || !queue->g5p_stamp_syncobj)
+   if (!r)
       return;
+
    simple_mtx_lock(&r->mtx);
-   r->stamp_syncobj[queue->g5p_index] = 0;
+   for (uint32_t i = 0; i < PVR_G5P_STAMP_TIMELINES; i++) {
+      uint32_t *handle = &r->stamp_syncobj[queue->g5p_index][i];
+
+      device->ws->ops->stamp_destroy(device->ws, *handle);
+      *handle = 0;
+   }
    simple_mtx_unlock(&r->mtx);
-   device->ws->ops->stamp_destroy(device->ws, queue->g5p_stamp_syncobj);
-   queue->g5p_stamp_syncobj = 0;
 }
 
 struct pvr_winsys_stamp pvr_g5p_queue_stamp_next(const struct pvr_queue *queue)
 {
-   if (!queue->g5p_stamp_syncobj)
+   const struct pvr_g5p_reuse *r = queue->device->g5p_reuse;
+   const uint64_t issued = queue->g5p_stamp_issued;
+
+   if (!r)
       return (struct pvr_winsys_stamp){ 0 };
    return (struct pvr_winsys_stamp){
-      .syncobj = queue->g5p_stamp_syncobj,
-      .point = queue->g5p_stamp_issued + 1,
+      .syncobj = r->stamp_syncobj[queue->g5p_index][issued % PVR_G5P_STAMP_TIMELINES],
+      .point = issued / PVR_G5P_STAMP_TIMELINES + 1,
    };
 }
 
 void pvr_g5p_queue_stamp_issued(struct pvr_queue *queue, struct pvr_winsys_stamp stamp)
 {
    if (stamp.syncobj) {
-      assert(stamp.point == queue->g5p_stamp_issued + 1);
-      queue->g5p_stamp_issued = stamp.point;
+      assert(stamp.syncobj == pvr_g5p_queue_stamp_next(queue).syncobj);
+      assert(stamp.point == pvr_g5p_queue_stamp_next(queue).point);
+      queue->g5p_stamp_issued++;
    }
 }
 
@@ -172,25 +179,38 @@ static void g5p_trim_locked(struct pvr_g5p_reuse *r, struct list_head *out)
    }
 }
 
-/* Read every queue's stamp timeline (one ioctl) and free the pending blocks
+/* Read all stamp timelines (one ioctl) and free the pending blocks
  * whose points were all reached. */
 static void g5p_collect_locked(struct pvr_device *device, struct pvr_g5p_reuse *r)
 {
-   uint32_t syncobjs[PVR_MAX_QUEUES], index[PVR_MAX_QUEUES];
-   uint64_t points[PVR_MAX_QUEUES];
+   uint32_t syncobjs[PVR_MAX_QUEUES * PVR_G5P_STAMP_TIMELINES];
+   uint64_t points[ARRAY_SIZE(syncobjs)];
    uint32_t n = 0;
 
    for (uint32_t q = 0; q < PVR_MAX_QUEUES; q++) {
-      if (r->stamp_syncobj[q]) {
-         syncobjs[n] = r->stamp_syncobj[q];
-         index[n++] = q;
+      if (r->stamp_syncobj[q][0]) {
+         memcpy(&syncobjs[n], r->stamp_syncobj[q], sizeof(r->stamp_syncobj[q]));
+         n += PVR_G5P_STAMP_TIMELINES;
       }
    }
    if (!n || device->ws->ops->stamp_query(device->ws, syncobjs, points, n) != VK_SUCCESS)
       return;
    r->block_queries++;
-   for (uint32_t i = 0; i < n; i++)
-      r->completed[index[i]] = MAX2(r->completed[index[i]], points[i]);
+
+   /* After k completed points on timeline i, its first unproven serial
+    * is k * N + i + 1. Stop before the earliest such serial, even if a
+    * later job on another engine has already finished. A stale sample
+    * can only shorten the prefix. Never read a submitter's live counter. */
+   n = 0;
+   for (uint32_t q = 0; q < PVR_MAX_QUEUES; q++) {
+      if (!r->stamp_syncobj[q][0])
+         continue;
+      uint64_t prefix = UINT64_MAX;
+      for (uint32_t i = 0; i < PVR_G5P_STAMP_TIMELINES; i++)
+         prefix = MIN2(prefix, points[n + i] * PVR_G5P_STAMP_TIMELINES + i);
+      r->completed[q] = MAX2(r->completed[q], prefix);
+      n += PVR_G5P_STAMP_TIMELINES;
+   }
 
    list_for_each_entry_safe (struct pvr_g5p_retired, ret, &r->pending, link) {
       if (!g5p_points_reached(r, ret->points))

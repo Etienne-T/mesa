@@ -2250,9 +2250,9 @@ static VkResult pvr_driver_queue_submit_jobs(struct vk_queue *queue,
 
       result = pvr_process_cmd_buffer(device, driver_queue, cmd_buffer, &suspended_data,
                                       fold_skips.size ? &fold_skips : NULL, i);
-      /* G5P reuse: its blocks are free again once this queue's stamp passes
-       * the last point issued so far (jobs submitted before a failure too) */
-      if (driver_queue->g5p_stamp_syncobj)
+      /* G5P reuse: its blocks are free again once this queue completes
+       * the last serial issued so far (jobs submitted before a failure too) */
+      if (device->g5p_reuse)
          cmd_buffer->g5p_retire[driver_queue->g5p_index] = driver_queue->g5p_stamp_issued;
       if (result != VK_SUCCESS) {
          util_dynarray_fini(&fold_skips);

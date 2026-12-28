@@ -314,9 +314,8 @@ struct pvr_g5p_dispatch_log;
 
 /* G5P: a queue's completion stamp. A job that carries one also signals point
  * `point` of the timeline syncobj `syncobj` when it completes, in the same
- * submission (no extra ioctl). The points of a queue only grow, so the
- * timeline's value is the last point up to which every stamped job of that
- * queue has completed (pvr_g5p_reuse.h). syncobj 0: no stamp. */
+ * submission (no extra ioctl). This point is local to one of the queue's
+ * timelines (pvr_g5p_reuse.h). syncobj 0: no stamp. */
 struct pvr_winsys_stamp {
    uint32_t syncobj;
    uint64_t point;
