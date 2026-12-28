@@ -258,6 +258,34 @@ pvr_geom_note_image(const struct pvr_descriptor_set *cset,
    pvr_geom_set_store(&set->geom_images, (uint32_t)(binding - set->layout->bindings), elem, range);
 }
 
+static struct pvr_image_descriptor
+sampled_image(const struct pvr_descriptor_set *set,
+              const struct pvr_descriptor_set_layout_binding *binding,
+              uint32_t elem,
+              VkImageView view)
+{
+   const struct pvr_device *device = vk_to_pvr_device(set->base.device);
+   VK_FROM_HANDLE(pvr_image_view, iview, view);
+
+   if (!iview) {
+      pvr_dev_addr_t addr = device->null_state.mask_sampled_images
+                               ? device->null_state.zero_bo->vma->dev_addr
+                               : PVR_DEV_ADDR(0);
+      note_mem(set, binding, elem, addr);
+      return device->null_state.sampled_image;
+   }
+
+   /* YCbCr requires a combined image sampler. */
+   assert(binding->type == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+          (!iview->sampler_words[0] && !iview->sampler_words[1]));
+   note_mem_image(set, binding, elem, view);
+   pvr_image_back_or_lose(pvr_image_view_get_image(iview));
+   struct pvr_image_descriptor desc = iview->image_state[PVR_TEXTURE_STATE_SAMPLE];
+   if (device->null_state.mask_sampled_images)
+      desc.meta[PCO_IMAGE_META_Z_SLICE] = UINT32_MAX;
+   return desc;
+}
+
 static void
 write_image_sampler(const struct pvr_descriptor_set *set,
                     const VkDescriptorImageInfo *image_info,
@@ -267,9 +295,9 @@ write_image_sampler(const struct pvr_descriptor_set *set,
    const unsigned desc_offset = binding->offset + (elem * binding->stride);
    void *desc_mapping = (uint8_t *)set->mapping + desc_offset;
 
-   note_mem_image(set, binding, elem, image_info->imageView);
-
-   struct pvr_combined_image_sampler_descriptor image_sampler_desc = { 0 };
+   struct pvr_combined_image_sampler_descriptor image_sampler_desc = {
+      .image = sampled_image(set, binding, elem, image_info->imageView),
+   };
 
    struct pvr_sampler *sampler;
    if (binding->immutable_sampler_count) {
@@ -283,11 +311,6 @@ write_image_sampler(const struct pvr_descriptor_set *set,
 
    if (image_info->imageView != VK_NULL_HANDLE) {
       VK_FROM_HANDLE(pvr_image_view, image_view, image_info->imageView);
-      /* PVR_MEM_LAZY_ZLS: a view's state carries the image's address */
-      pvr_image_back_or_lose(pvr_image_view_get_image(image_view));
-      image_sampler_desc.image =
-         image_view->image_state[PVR_TEXTURE_STATE_SAMPLE];
-
       bool sampler_words_present = false;
       for (unsigned i = 0; i < ROGUE_NUM_TEXSTATE_SAMPLER_WORDS; i++) {
          if (image_view->sampler_words[i]) {
@@ -356,25 +379,12 @@ write_sampled_image(const struct pvr_descriptor_set *set,
    const unsigned desc_offset = binding->offset + (elem * binding->stride);
    void *desc_mapping = (uint8_t *)set->mapping + desc_offset;
 
-   note_mem_image(set, binding, elem, image_info->imageView);
+   struct pvr_image_descriptor sampled_image_desc =
+      sampled_image(set, binding, elem, image_info->imageView);
 
    pvr_geom_note_image(set, binding, elem, image_info);
    if (pvr_pass_log_enabled())
       pvr_pass_log_note_image(set, binding, image_info);
-
-   if (image_info->imageView == VK_NULL_HANDLE) {
-      memset(desc_mapping, 0, sizeof(struct pvr_image_descriptor));
-      return;
-   }
-
-   VK_FROM_HANDLE(pvr_image_view, image_view, image_info->imageView);
-
-   pvr_image_back_or_lose(pvr_image_view_get_image(image_view));
-   struct pvr_image_descriptor sampled_image_desc =
-      image_view->image_state[PVR_TEXTURE_STATE_SAMPLE];
-
-   /* YCbCr must use combined image smapler */
-   assert(!image_view->sampler_words[0] && !image_view->sampler_words[1]);
 
    memcpy(desc_mapping, &sampled_image_desc, sizeof(sampled_image_desc));
 }

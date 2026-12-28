@@ -75,6 +75,32 @@ static nir_def *get_is_null(nir_builder *b,
          return NULL;
 
       *def = &tex->def;
+      if ((options & pco_nir_mask_sampled_images) &&
+          tex->sampler_dim != GLSL_SAMPLER_DIM_BUF) {
+         nir_deref_instr *deref = nir_def_as_deref(deref_def);
+         nir_variable *var = nir_deref_instr_get_variable(deref);
+         nir_def *mask = nir_load_tex_meta_pco(
+            b, 1, pco_nir_array_elem_from_deref(b, deref),
+            .desc_set = var->data.descriptor_set,
+            .binding = var->data.binding,
+            .component = PCO_IMAGE_META_Z_SLICE);
+
+         /* Arrays also use a 2D sample. The stand-in has one layer
+          * and zero layer stride. Mask even a nonzero sampler border.
+          */
+         if (tex->sampler_dim == GLSL_SAMPLER_DIM_2D && !tex->is_shadow &&
+             tex->def.bit_size == 32 &&
+             (tex->op == nir_texop_tex || tex->op == nir_texop_txb ||
+              tex->op == nir_texop_txl || tex->op == nir_texop_txd)) {
+            b->cursor = nir_after_instr(instr);
+            nir_def *result = nir_iand(b, &tex->def, mask);
+            nir_def_rewrite_uses_after(&tex->def, result);
+            return NULL;
+         }
+
+         return nir_ieq_imm(b, mask, 0);
+      }
+
       return nir_is_null_descriptor(b, deref_def);
    }
 
@@ -90,7 +116,7 @@ static bool lower(nir_builder *b, nir_instr *instr, void *data)
    nir_def *is_null = get_is_null(b, instr, &def, *options);
 
    if (!is_null)
-      return false;
+      return def != NULL; /* Already masked the sample, or no work. */
 
    nir_def *zero = NULL;
    nir_if *nif = nir_push_if(b, nir_inot(b, is_null));
