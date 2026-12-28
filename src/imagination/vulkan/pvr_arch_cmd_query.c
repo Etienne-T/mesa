@@ -251,6 +251,20 @@ static void pvr_occlusion_query_begin(struct pvr_cmd_buffer *cmd_buffer,
 
    if (state->current_sub_cmd &&
        state->current_sub_cmd->type == PVR_SUB_CMD_TYPE_GRAPHICS) {
+      /* A7 has no query programs. When skipping unsupported work, skip
+       * the query itself before a pool switch can split a depth-only
+       * render and lose its first draws. Keep strict recording errors.
+       */
+      const struct pvr_physical_device *pdevice = cmd_buffer->device->pdevice;
+      if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3) &&
+          pdevice->skip_refused_work && !state->current_sub_cmd->gfx.geom_only) {
+         const struct pvr_render_pass_info *info = &state->render_pass_info;
+         const struct pvr_renderpass_hwsetup_render *hw =
+            pvr_arch_pass_info_get_hw_render(info, state->current_sub_cmd->gfx.hw_render_idx);
+         if (pvr_a7_depth_only(info, hw))
+            return;
+      }
+
       if (!state->current_sub_cmd->gfx.query_pool) {
          state->current_sub_cmd->gfx.query_pool = pool;
       } else if (state->current_sub_cmd->gfx.query_pool != pool) {
