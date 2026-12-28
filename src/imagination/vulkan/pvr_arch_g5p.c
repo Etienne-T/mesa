@@ -884,7 +884,7 @@ g5p_ds_needs_empty_tiles(const struct pvr_renderpass_hwsetup_render *hw_render)
 
 static VkResult
 g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwsetup_render *hw_render,
-             struct pvr_render_job *job)
+             struct pvr_render_job *job, bool depth_only)
 {
    struct pvr_device *device = cmd_buffer->device;
    const struct pvr_g5p_programs *p = &device->g5p->programs;
@@ -900,7 +900,7 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
    /* DONT_CARE (no colour init, upstream's color_init_count 0) with upstream's draws: a clear to zero (wlroots'
     * passes over a whole buffer, overlay 20) */
    const bool dont_care = tri && hw_render->color_init_count == 0;
-   if (hw_render->eot_surface_count != 1 || (hw_render->color_init_count != 1 && !dont_care) ||
+   if ((!depth_only && hw_render->eot_surface_count != 1) || (hw_render->color_init_count != 1 && !dont_care) ||
        (!dont_care && hw_render->color_init[0].op != VK_ATTACHMENT_LOAD_OP_CLEAR && !load) ||
        (hw_render->ds_attach_idx != VK_ATTACHMENT_UNUSED && !tri) || MAX2(hw_render->sample_count, 1) != 1)
       return G5P_REFUSE(cmd_buffer, "an A7 render other than one CLEARed%s single-sample colour target%s (rung g1): "
@@ -910,8 +910,13 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
                         hw_render->color_init_count ? (int)hw_render->color_init[0].op : -1,
                         hw_render->ds_attach_idx != VK_ATTACHMENT_UNUSED ? "yes" : "no", hw_render->sample_count,
                         hw_render->load_op_state ? "yes" : "no");
-   const struct pvr_image_view *iview = info->attachments[hw_render->eot_surfaces[0].attachment_idx];
-   const VkFormat f = iview->vk.format;
+   /* Keep the two-word zero background and process every tile, even
+    * without draws. Only ZLS stores data: pvr_setup_emit_state() emits
+    * one Rogue EMPTYTILE with FREEP when there are no EOT surfaces.
+    */
+   const struct pvr_image_view *iview =
+      depth_only ? NULL : info->attachments[hw_render->eot_surfaces[0].attachment_idx];
+   const VkFormat f = depth_only ? VK_FORMAT_R8G8B8A8_UNORM : iview->vk.format;
    if (load) {
       g->targets = 1;
       g->samples = 1;
@@ -988,7 +993,7 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
    memcpy(g->background, bgnd, sizeof(g->background));
    /* diagnostics (overlay 7): PVR_G3_A7_PBE=a8 takes the A8's captured PBE register words for target 0 instead of
     * upstream's Rogue words (g5p_frag_stream()) */
-   if (getenv("PVR_G3_A7_PBE") && !strcmp(getenv("PVR_G3_A7_PBE"), "a8")) {
+   if (iview && getenv("PVR_G3_A7_PBE") && !strcmp(getenv("PVR_G3_A7_PBE"), "a8")) {
       const struct pvr_image *image = pvr_image_view_get_image(iview);
       const struct pvr_image_plane *plane = pvr_single_plane_const(image);
       const struct pvr_mip_level *level = &plane->mip_levels[iview->vk.base_mip_level];
@@ -1114,8 +1119,15 @@ PVR_PER_ARCH(g5p_job_init)(struct pvr_cmd_buffer *cmd_buffer, struct pvr_sub_cmd
          return VK_SUCCESS;
       }
       /* clear: the background alone; tri: with upstream's draws in the VDM stream (pvr_g3_tri()) */
-      if (gfx && (!strcmp(gfx, "clear") || !strcmp(gfx, "tri")))
-         return g5p_a7_clear(cmd_buffer, hw_render, job);
+      if (gfx && (!strcmp(gfx, "clear") || !strcmp(gfx, "tri"))) {
+         /* ZLS covers one layer. A barrier store bypasses the EOT
+          * upload, so neither half of a split render can run alone.
+          */
+         const bool depth_only = pvr_a7_depth_only(info, hw_render) && info->rstate->layers == 1 &&
+                                 !sub_cmd->barrier_store && !sub_cmd->barrier_load &&
+                                 !sub_cmd->g5p_area_clear_refused;
+         return g5p_a7_clear(cmd_buffer, hw_render, job, depth_only);
+      }
       return G5P_REFUSE(cmd_buffer, "an A7 render: PVR_G3_GFX=ta or clear (no other Rogue programs yet)");
    }
 

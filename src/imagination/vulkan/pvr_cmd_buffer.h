@@ -466,6 +466,19 @@ struct pvr_render_pass_info {
    bool g9p_stencil_cleared;
 };
 
+/* A discarded colour output also has no EOT surface. Dynamic rendering
+ * counts actual views (including the single shared depth/stencil view).
+ * In a classic pass check the registers of this hardware render only.
+ */
+static inline bool
+pvr_a7_depth_only(const struct pvr_render_pass_info *info,
+                  const struct pvr_renderpass_hwsetup_render *hw)
+{
+   return hw->ds_attach_idx != VK_ATTACHMENT_UNUSED && !hw->eot_surface_count &&
+          !hw->color_init_count &&
+          (info->dr_info ? info->attachment_count == 1 : !hw->output_regs_count);
+}
+
 struct pvr_ppp_state {
    uint32_t header;
 
