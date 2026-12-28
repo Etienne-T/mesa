@@ -44,10 +44,8 @@ struct pvr_queue {
    /* G5P barrier precision (pvr_geom_hazard.h): the deferred FRAG -> GEOM wait */
    struct pvr_geom_defer geom_defer;
 
-   /* G5P submit reuse (pvr_g5p_reuse.h): this queue's index, its stamp
-    * timeline (0: none) and the last point its jobs signal */
+   /* G5P submit reuse: queue index and number of successful stamps. */
    uint32_t g5p_index;
-   uint32_t g5p_stamp_syncobj;
    uint64_t g5p_stamp_issued;
 };
 

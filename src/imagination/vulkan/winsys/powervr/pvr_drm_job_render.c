@@ -620,9 +620,8 @@ VkResult pvr_drm_winsys_render_submit(
       }
    }
 
-   /* The stamp: signalled by the submission's last job, so its point is
-    * reached only when every job of this submission (and, as the timeline's
-    * points only grow, of every earlier stamped one) has completed. */
+   /* The last job covers this submission. The reuse cache combines
+    * all timelines to account for earlier submissions. */
    if (submit_info->stamp.syncobj) {
       const struct drm_pvr_sync_op stamp = {
          .handle = submit_info->stamp.syncobj,
