@@ -15,6 +15,7 @@
 
 #include "pvr_buffer.h"
 #include "pvr_csb.h"
+#include "pvr_g5p_ds.h"
 #include "pvr_g5p_tex.h"
 #include "pvr_device.h"
 #include "pvr_entrypoints.h"
@@ -179,6 +180,26 @@ VkResult PVR_PER_ARCH(CreateImageView)(VkDevice _device,
       info.z_slice =
          (iview->vk.storage.z_slice_offset << PVR_SLICED_VIEW_OFFSET_OFFSET) |
          (iview->vk.storage.z_slice_count << PVR_SLICED_VIEW_COUNT_OFFSET);
+   }
+
+   /* A7 marks depth images linear, but ZLS and transfers use Morton
+    * order. Check tile padding and Rogue's 4 KiB cube face alignment.
+    * D32F_S8 stores depth first, as a separate F32 plane.
+    */
+   if (PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g3) &&
+       image->vk.tiling == VK_IMAGE_TILING_OPTIMAL &&
+       image->vk.image_type == VK_IMAGE_TYPE_2D &&
+       image->vk.mip_levels == 1 && image->vk.samples == 1 &&
+       info.aspect_mask == VK_IMAGE_ASPECT_DEPTH_BIT &&
+       (!info.is_cube || !(plane->layer_size % 4096))) {
+      uint64_t va;
+      VkFormat format;
+      if (!pvr_g5p_ds_texture_plane(image->vk.format, info.aspect_mask,
+                                    info.extent.width, info.extent.height,
+                                    info.addr.addr, &va, &format)) {
+         info.mem_layout = PVR_MEMLAYOUT_TWIDDLED;
+         info.format = iview->vk.view_format;
+      }
    }
 
    pvr_adjust_non_compressed_view(image, plane, &info);

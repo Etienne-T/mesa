@@ -60,7 +60,13 @@ PVR_PER_ARCH(g5p_ds_admit)(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_r
    const bool sampled_chain = pvr_g5p_ds_sampled_chain(image, &chain);
    if (sampled_chain && f->stencil && (iview->vk.extent.width < 32 || iview->vk.extent.height < 32))
       return G5P_REFUSE(cmd_buffer, "small combined depth/stencil chain attachment needs Apple's temporary ZLS plane");
-   if (iview->vk.base_mip_level || iview->vk.base_array_layer)
+   /* The queue already offsets the depth address by base_array_layer.
+    * A full tile on each axis keeps ZLS within one sampled layer.
+    */
+   const bool a7_layer = PVR_HAS_FEATURE(&cmd_buffer->device->pdevice->dev_info, apple_g3) &&
+                         sampled_chain && image->vk.mip_levels == 1 && iview->vk.layer_count == 1 &&
+                         iview->vk.extent.width >= 32 && iview->vk.extent.height >= 32;
+   if (iview->vk.base_mip_level || (iview->vk.base_array_layer && !a7_layer))
       return G5P_REFUSE(cmd_buffer, "a depth/stencil view of level %u layer %u (level 0 layer 0 are built)",
                            iview->vk.base_mip_level, iview->vk.base_array_layer);
    /* Upstream implements depth/stencil resolves as a post-render transfer copy
@@ -139,7 +145,8 @@ PVR_PER_ARCH(g5p_ds_pass)(const struct pvr_render_job *job, bool g4p, struct pvr
       .format = job->ds.iview->vk.format,
       .va = job->ds.addr.addr,
       .texture_chain = sampled_chain,
-      .stencil_va = sampled_chain ? pvr_image_addr_peek(image).addr + pvr_single_plane_const(image)->offset + chain.stencil_base : 0,
+      .stencil_va = sampled_chain ? pvr_image_addr_peek(image).addr + pvr_single_plane_const(image)->offset +
+                                      chain.stencil_base + job->ds.base_array_layer * chain.stencil_layer : 0,
       .width = job->ds.iview->vk.extent.width,
       .height = job->ds.iview->vk.extent.height,
       .samples = image->vk.samples,
