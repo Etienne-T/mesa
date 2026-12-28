@@ -15,7 +15,7 @@
 
 /* A linear (STRIDE) state's second word is STRIDE_IMAGE_WORD1, not
  * IMAGE_WORD1: the level count sits where IMAGE_WORD1 has the base level and
- * the stride where it has the depth; it is one 2D level with no base level. */
+ * the stride where it has the depth. There is no base level. */
 static bool
 usclib_tex_state_is_stride(uint4 tex_state)
 {
@@ -28,12 +28,18 @@ usclib_tex_state_is_stride(uint4 tex_state)
 }
 
 uint
-usclib_tex_state_levels(uint4 tex_state)
+usclib_tex_state_levels(uint4 tex_state, bool stride_mips)
 {
-   if (usclib_tex_state_is_stride(tex_state))
-      return 1;
-
    uint32_t texstate_image_word1[] = {tex_state.z, tex_state.w};
+   if (usclib_tex_state_is_stride(tex_state)) {
+      if (!stride_mips)
+         return 1;
+
+      struct ROGUE_TEXSTATE_STRIDE_IMAGE_WORD1 stride;
+      ROGUE_TEXSTATE_STRIDE_IMAGE_WORD1_unpack(texstate_image_word1, &stride);
+      return stride.num_mip_levels;
+   }
+
    struct ROGUE_TEXSTATE_IMAGE_WORD1 texstate_image_struct;
 
    ROGUE_TEXSTATE_IMAGE_WORD1_unpack(texstate_image_word1, &texstate_image_struct);
