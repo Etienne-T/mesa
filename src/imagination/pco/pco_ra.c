@@ -422,8 +422,8 @@ static void spill(unsigned spill_index, pco_func *func, pco_ra_ctx *ctx)
 
       b.cursor = pco_cursor_before_instr(instr);
       bool load_done = false;
-      pco_foreach_instr_src_ssa (pdest, instr) {
-         if (pdest->val != spill_index)
+      pco_foreach_instr_src_ssa (psrc, instr) {
+         if (psrc->val != spill_index)
             continue;
 
          if (!load_done) {
@@ -450,7 +450,9 @@ static void spill(unsigned spill_index, pco_func *func, pco_ra_ctx *ctx)
             load_done = true;
          }
 
-         *pdest = ctx->spill_data;
+         pco_ref src = ctx->spill_data;
+         pco_ref_xfer_mods(&src, psrc, false);
+         *psrc = src;
       }
    }
 
