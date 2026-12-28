@@ -292,8 +292,8 @@ shl_to_mul(nir_builder *b, nir_instr *instr, void *data)
 /*
  * The A7's test op has no working "ne": on the J71 (overlay 15) dne, b = a != 50 ? 1000 : 2000, came out
  * wrong in 33 of 64 lanes, and the transfer kernel's mode != 0 select stored its fill value. Tests that ran:
- * ge, g, z, gz. So a != b on integers is (a ^ b) > 0 unsigned (xor, then tst g after trans_cmp's swap), and
- * on floats a < b || b < a (two tests g; a NaN operand gives false, not true).
+ * ge, g, z, gz. Keep the integer workaround (a ^ b) > 0 unsigned. PCO handles both floating-point
+ * forms (fneu and sne) when grouping comparisons, including in internal shaders.
  */
 static bool
 lower_ne(nir_builder *b, nir_instr *instr, void *data)
@@ -301,13 +301,23 @@ lower_ne(nir_builder *b, nir_instr *instr, void *data)
    if (instr->type != nir_instr_type_alu)
       return false;
    nir_alu_instr *alu = nir_instr_as_alu(instr);
-   if (alu->op != nir_op_ine && alu->op != nir_op_fneu)
+   /* A mix can leave inot(fneu) after scalarization. Avoid emitting
+    * XNOR, which g3_pco_check() rejects, without changing other uses.
+    */
+   if (alu->op == nir_op_inot && nir_alu_has_trivial_src(alu, 0)) {
+      nir_alu_instr *cmp = nir_src_as_alu(alu->src[0].src);
+      if (cmp && cmp->op == nir_op_fneu && list_is_singular(&cmp->def.uses)) {
+         cmp->op = nir_op_feq;
+         nir_def_replace(&alu->def, &cmp->def);
+         return true;
+      }
+   }
+   if (alu->op != nir_op_ine)
       return false;
    b->cursor = nir_before_instr(instr);
    nir_def *x = nir_mov_alu(b, alu->src[0], alu->def.num_components);
    nir_def *y = nir_mov_alu(b, alu->src[1], alu->def.num_components);
-   nir_def *r = alu->op == nir_op_ine ? nir_ult(b, nir_imm_intN_t(b, 0, x->bit_size), nir_ixor(b, x, y))
-                                      : nir_ior(b, nir_flt(b, x, y), nir_flt(b, y, x));
+   nir_def *r = nir_ult(b, nir_imm_intN_t(b, 0, x->bit_size), nir_ixor(b, x, y));
    nir_def_replace(&alu->def, r);
    return true;
 }
@@ -469,7 +479,7 @@ g3_pco_check(pco_shader *s, struct g3_program *p)
                   return refuse(p, "a %s test (the A7's test op has no fourth bit)",
                                 op == PCO_TST_OP_MAIN_LESS ? "less" : "lequal");
                if (op == PCO_TST_OP_MAIN_NOTEQUAL)
-                  return refuse(p, "a notequal test (wrong on the A7: lower_ne())");
+                  return refuse(p, "a notequal test (wrong on the A7: pco_instr_to_igrp())");
             }
             pco_instr *be = igrp->hdr.alutype == PCO_ALUTYPE_MAIN ? igrp->instrs[PCO_OP_PHASE_BACKEND] : NULL;
             if (!be || be->op != PCO_OP_ST32)

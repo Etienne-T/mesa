@@ -188,7 +188,28 @@ static void pco_instr_to_igrp(pco_builder *b,
                               pco_igrp *igrp,
                               unsigned *offset_bytes)
 {
+   /* The A7's NE test is broken. Invert ordered equality instead, so
+    * unordered operands compare unequal. Remember the choice before
+    * pco_map_igrp() consumes instr.
+    */
+   const bool invert = (instr->op == PCO_OP_SCMP || instr->op == PCO_OP_BCMP) &&
+                       pco_instr_get_tst_op_main(instr) == PCO_TST_OP_MAIN_NOTEQUAL &&
+                       pco_igrp_is_a7(igrp);
+   if (invert)
+      pco_instr_set_tst_op_main(instr, PCO_TST_OP_MAIN_EQUAL);
+
    pco_map_igrp(igrp, instr);
+
+   if (invert) {
+      /* SCMP and BCMP both select between FT2 and FTE. The true
+       * source is encoded in MOVC, the false source goes through IS4.
+       * Both selectors can address either value in the same encoding.
+       */
+      pco_instr *mov = igrp->instrs[PCO_OP_PHASE_2_MOV];
+      assert(pco_ref_get_io(mov->src[2]) == PCO_IO_IS4);
+      SWAP(mov->src[1], igrp->iss.is[4]);
+   }
+
    calc_lengths(igrp, offset_bytes);
    pco_builder_insert_igrp(b, igrp);
 }
