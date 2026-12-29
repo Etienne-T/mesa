@@ -94,7 +94,9 @@ static const struct pvr_device_features pvr_device_features_1_V_4_3 = {
 
 static const struct pvr_device_enhancements pvr_device_enhancements_1_70_4_3 = { 0 };
 
-static const struct pvr_device_quirks pvr_device_quirks_1_70_4_3 = { 0 };
+static const struct pvr_device_quirks pvr_device_quirks_1_70_4_3 = {
+   .has_brn51025 = true,                /* A7: LOD rounded before the clamp */
+};
 
 static const struct pvr_device_info pvr_device_info_1_70_4_3 = {
    .ident = {
