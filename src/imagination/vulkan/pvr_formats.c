@@ -846,10 +846,11 @@ pvr_get_image_format_properties(struct pvr_physical_device *pdevice,
       }
 
       /* Block compressed with 3D layout not supported (G5P: a 3D image is
-       * a 2D array of its slices, each a 2D chain, compressed ones too)
+       * a 2D array of its slices, except on A7 which uses Rogue 3D)
        */
       if (vk_format_is_block_compressed(info->format) &&
-          !PVR_HAS_FEATURE(&pdevice->dev_info, apple_g5p)) {
+          (!PVR_HAS_FEATURE(&pdevice->dev_info, apple_g5p) ||
+           PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3))) {
          result = vk_error(pdevice, VK_ERROR_FORMAT_NOT_SUPPORTED);
          goto err_unsupported_format;
       }
@@ -858,7 +859,12 @@ pvr_get_image_format_properties(struct pvr_physical_device *pdevice,
    const uint32_t max_render_size_z =
       rogue_get_render_size_max_z(&pdevice->dev_info);
 
-   if (usage & render_usage) {
+   /* A7 has room for 14 mip levels. Use the same 8192 limit for
+    * compressed images with and without TRANSFER_DST.
+    */
+   if ((usage & render_usage) ||
+       (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3) &&
+        vk_format_is_block_compressed(info->format))) {
       const uint32_t max_render_size =
          rogue_get_render_size_max(&pdevice->dev_info);
 
@@ -968,7 +974,7 @@ pvr_get_image_format_properties(struct pvr_physical_device *pdevice,
     *    address space limit on total size of a resource, which is advertised by
     *    this property. maxResourceSize must be at least 2^31.
     */
-   pImageFormatProperties->maxResourceSize = 2ULL * 1024 * 1024 * 1024;
+   pImageFormatProperties->maxResourceSize = PVR_MAX_IMAGE_SIZE;
 
    return VK_SUCCESS;
 

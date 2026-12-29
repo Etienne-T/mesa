@@ -290,7 +290,10 @@ VkResult pvr_arch_pack_tex_state(struct pvr_device *device,
          /* the A8 sets mipmaps_present only for a state of several levels (AGXMetalA8: 0 for the one-level load
           * target, 1 with seven levels in tex_plain); a one-level view of a mipmapped image is one level to it */
          word1.mipmaps_present = info->mipmaps_present &&
-                                 (!PVR_HAS_FEATURE(dev_info, apple_g4p) || info->mip_levels > 1);
+                                 (!PVR_HAS_FEATURE(dev_info, apple_g4p) || info->mip_levels > 1 ||
+                                  /* A7 ETC2/EAC views keep the chain base even for one level.
+                                   * Preserve baselevel addressing and the full face stride. */
+                                  (PVR_HAS_FEATURE(dev_info, apple_g3) && vk_format_is_compressed(info->format)));
          word1.baselevel = info->base_level;
 
          if (iview_type == VK_IMAGE_VIEW_TYPE_3D ||
@@ -327,7 +330,12 @@ VkResult pvr_arch_pack_tex_state(struct pvr_device *device,
          if (info->flags & PVR_TEXFLAGS_BORDER)
             word1.border = true;
 
-         if (vk_format_is_alpha_on_msb(info->format) && !pvr_tex_state_a8_no_alpha_msb(dev_info, info->format))
+         /* On A7, ETC2 sRGB without alpha sampled (89, 93, 61) instead of
+          * (26, 92, 59). A1 and A8 decoded red correctly. Select channel 3
+          * as linear even when the format supplies constant one for alpha.
+          */
+         if ((PVR_HAS_FEATURE(dev_info, apple_g3) && info->format == VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK) ||
+             (vk_format_is_alpha_on_msb(info->format) && !pvr_tex_state_a8_no_alpha_msb(dev_info, info->format)))
             word1.alpha_msb = true;
 
          if (PVR_HAS_FEATURE(dev_info, tpu_image_state_v2) &&
