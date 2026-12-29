@@ -323,8 +323,8 @@ PVR_PER_ARCH(g3_cmd_dispatch)(struct pvr_cmd_buffer *cmd, struct pvr_sub_cmd_com
  *
  * The A8's transfer programs are Apple-agx1 code, so on the A7 every transfer is a compute job of the A7's copy
  * kernel (g3/g3_pco.c g3_build_copy(): 32 lanes copy or fill a 2D region of dwords). Most images are linear on the
- * A7 (pvr_image.c), so a region is rows of bytes at the image's pitch; the twiddled 3D and cube ones have a kernel of
- * their own (g3_cmd_copy_table()). An event barrier before the job waits for every earlier job, and one after it
+ * A7 (pvr_image.c), so a region is rows of bytes at the image's pitch; twiddled images use g3_cmd_copy_table().
+ * An event barrier before the job waits for every earlier job, and one after it
  * makes every later job wait for it (Zink's transfer-stage barriers name the transfer stage, which no A7 job has).
  * Copies of separate memory recorded one after another share a job (pvr_copy_batch.h).
  */
@@ -615,8 +615,17 @@ static VkResult
 g3_image_texels(struct pvr_cmd_buffer *cmd, const struct pvr_image *image, const VkImageSubresourceLayers *sub,
                 VkOffset3D o, struct g3_texels *t)
 {
-   if (vk_format_is_compressed(image->vk.format) || vk_format_is_depth_or_stencil(image->vk.format) ||
-       image->plane_count != 1)
+   /* The table kernel moves each 4x4 ETC2/EAC block as two or four
+    * dwords. The level pitch and height already count bytes and block rows.
+    */
+   if (vk_format_is_compressed(image->vk.format)) {
+      if (!util_format_is_etc(vk_format_to_pipe_format(image->vk.format)) ||
+          image->vk.image_type != VK_IMAGE_TYPE_2D || image->memlayout != PVR_MEMLAYOUT_TWIDDLED ||
+          image->vk.samples != VK_SAMPLE_COUNT_1_BIT)
+         return vk_errorf(cmd, VK_ERROR_FEATURE_NOT_PRESENT, "A7 compressed transfer: twiddled 2D ETC2/EAC only");
+      o = vk_image_offset_to_elements(&image->vk, o);
+   }
+   if (vk_format_is_depth_or_stencil(image->vk.format) || image->plane_count != 1)
       return vk_errorf(cmd, VK_ERROR_FEATURE_NOT_PRESENT, "A7 transfer: a %s image (single-plane colour images only)",
                        vk_Format_to_str(image->vk.format));
    const struct pvr_image_plane *plane = pvr_single_plane_const(image);
@@ -635,6 +644,16 @@ g3_image_texels(struct pvr_cmd_buffer *cmd, const struct pvr_image *image, const
       .d = is3d ? pvr_g3_twiddle3d_side(image->vk.extent.depth, sub->mipLevel) : 1,
       .o = { o.x, o.y, is3d ? o.z : sub->baseArrayLayer },
    };
+   if (vk_format_is_compressed(image->vk.format)) {
+      /* As in g5p_block_texel(), twiddle within the level's own block grid.
+       * Its allocation can be larger (100x75 at L4: 6x4, two blocks in a
+       * row within a 2x2 allocation). Keep the allocated level offsets.
+       */
+      const VkExtent3D level = vk_image_mip_level_extent(&image->vk, sub->mipLevel);
+      const VkExtent3D blocks = vk_image_extent_to_elements(&image->vk, level);
+      t->w = util_next_power_of_two(blocks.width);
+      t->h = util_next_power_of_two(blocks.height);
+   }
    return VK_SUCCESS;
 }
 
@@ -670,8 +689,9 @@ g3_cmd_copy_table(struct pvr_cmd_buffer *cmd, uint64_t src, uint64_t dst, unsign
                                        last[0] - first[0] + last_col[0] - first_col[0] + element, 1 };
    const struct pvr_copy_rows to = { dst + first[1] + first_col[1], 0,
                                      last[1] - first[1] + last_col[1] - first_col[1] + element, 1 };
-   /* the kernel adds offsets to the lower words only */
-   if (src >> 32 != (from.addr + from.width) >> 32 || dst >> 32 != (to.addr + to.width) >> 32)
+   /* The kernel only adds to the low word. Check the last byte accessed. */
+   if (src >> 32 != (from.addr + from.width - 1) >> 32 ||
+       dst >> 32 != (to.addr + to.width - 1) >> 32)
       return vk_errorf(cmd, VK_ERROR_FEATURE_NOT_PRESENT, "A7 transfer: a region across a 4 GiB boundary");
 
    const struct g3_program *proto;
@@ -697,7 +717,7 @@ g3_cmd_copy_table(struct pvr_cmd_buffer *cmd, uint64_t src, uint64_t dst, unsign
       return result;
    }
    const uint64_t at = tables->dev_addr.addr;
-   if (at >> 32 != (at + rows_size + cols_size) >> 32) {
+   if (at >> 32 != (at + rows_size + cols_size - 1) >> 32) {
       free(p);
       return vk_errorf(cmd, VK_ERROR_FEATURE_NOT_PRESENT, "A7 transfer: a table across a 4 GiB boundary");
    }
@@ -834,17 +854,17 @@ PVR_PER_ARCH(g3_copy_buffer_image)(struct pvr_cmd_buffer *cmd, const struct pvr_
 {
    VkResult result = VK_SUCCESS;
    for (uint32_t i = 0; i < count && result == VK_SUCCESS; i++) {
-      VkExtent3D e = r[i].imageExtent;
+      VkExtent3D e = vk_image_extent_to_elements(&image->vk, r[i].imageExtent);
       struct g3_texels texels;
       result = g3_image_texels(cmd, image, &r[i].imageSubresource, r[i].imageOffset, &texels);
       if (result != VK_SUCCESS)
          break;
-      const uint32_t pitch = (r[i].bufferRowLength ? r[i].bufferRowLength : e.width) * texels.bpp;
+      const struct vk_image_buffer_layout layout = vk_image_buffer_copy_layout(&image->vk, &r[i]);
       const struct g3_texels rows = {
          .base = buffer->dev_addr.addr + r[i].bufferOffset,
          .bpp = texels.bpp,
-         .pitch = pitch,
-         .slice = (uint64_t)pitch * (r[i].bufferImageHeight ? r[i].bufferImageHeight : e.height),
+         .pitch = layout.row_stride_B,
+         .slice = layout.image_stride_B,
          .layout = PVR_MEMLAYOUT_LINEAR,
       };
       e.depth = MAX2(e.depth, vk_image_subresource_layer_count(&image->vk, &r[i].imageSubresource));
@@ -863,7 +883,10 @@ PVR_PER_ARCH(g3_copy_image)(struct pvr_cmd_buffer *cmd, const struct pvr_image *
 {
    VkResult result = VK_SUCCESS;
    for (uint32_t i = 0; i < count && result == VK_SUCCESS; i++) {
-      VkExtent3D e = r[i].extent;
+      /* Even for a block-size compatible uncompressed peer, Vulkan
+       * specifies the extent in source texels and each offset in its own.
+       */
+      VkExtent3D e = vk_image_extent_to_elements(&src->vk, r[i].extent);
       struct g3_texels from, to;
       result = g3_image_texels(cmd, src, &r[i].srcSubresource, r[i].srcOffset, &from);
       if (result == VK_SUCCESS)

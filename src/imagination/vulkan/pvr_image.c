@@ -60,10 +60,11 @@ static void pvr_image_init_memlayout(const struct pvr_device *device,
           vk_format_get_ycbcr_info(image->vk.format))
          image->memlayout = PVR_MEMLAYOUT_LINEAR;
       /* the A7: images linear, whose transfers are compute copies of rows (pvr_arch_g3_compute.c) and which the PBE
-       * stores right (J71: gclear, gtri), but for the 3D and cube images, which the TPU samples twiddled only */
+       * stores right (J71: gclear, gtri), except for 3D and cube images and the twiddled ETC2/EAC block grids */
       else if (PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g3) &&
                (vk_format_is_depth_or_stencil(image->vk.format) ||
-                (image->vk.image_type != VK_IMAGE_TYPE_3D &&
+                (!vk_format_is_compressed(image->vk.format) &&
+                 image->vk.image_type != VK_IMAGE_TYPE_3D &&
                  !(image->vk.create_flags & VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT))))
          image->memlayout = PVR_MEMLAYOUT_LINEAR;
       /*
@@ -467,6 +468,12 @@ VkResult pvr_CreateImage(VkDevice _device,
       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
 
    VkResult result = pvr_image_init(device, pCreateInfo, image);
+   if (result == VK_SUCCESS &&
+       PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g3) &&
+       vk_format_is_block_compressed(image->vk.format) &&
+       image->total_size > PVR_MAX_IMAGE_SIZE)
+      result = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+
    if (result != VK_SUCCESS) {
       vk_image_destroy(&device->vk, pAllocator, &image->vk);
       return vk_error(device, result);
