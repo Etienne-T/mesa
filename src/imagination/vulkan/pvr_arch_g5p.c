@@ -966,8 +966,15 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
                                          &src_format, &gamma);
    unsigned nwords = 1;
    if (src_format == ROGUE_PBESTATE_SOURCE_FORMAT_F16_PER_CHANNEL) {
-      for (unsigned c = 0; c < 4; c++)
-         words[c / 2] |= (uint32_t)_mesa_float_to_half(cv->float32[c]) << (16 * (c % 2));
+      /* Blending reads the clear from the tile before the PBE converts it
+       * to the target format. Keep UNORM values in range in the tile too.
+       */
+      const bool unorm = vk_format_is_unorm(f);
+      for (unsigned c = 0; c < 4; c++) {
+         const float value = cv->float32[c];
+         const float channel = unorm ? CLAMP(value, 0.0f, 1.0f) : value;
+         words[c / 2] |= (uint32_t)_mesa_float_to_half(channel) << (16 * (c % 2));
+      }
       nwords = 2;
    } else {
       pvr_get_hw_clear_color(f, *cv, words);
