@@ -243,7 +243,7 @@ uint32_t pvr_rogue_get_pbe_accum_format(VkFormat vk_format);
 uint32_t pvr_get_pbe_accum_format_size_in_bytes(VkFormat vk_format);
 
 /* The A7 (apple_g3) clears a colour target of a 32-bit accumulation format, or
- * one whose PBE source is F16 per channel in at most 32 bits (sRGB, 10-bit
+ * one whose PBE source is F16 per channel (sRGB, 10-bit
  * UNORM, 16-bit float, 8-bit UNORM): without usc_f16sop_u8 those take the same
  * F16 pairs as its draws (pvr_arch_pipeline.c, g3_fs_outputs_f16()) and the PBE
  * packs them, adding the gamma for sRGB (pvr_arch_g5p.c).
@@ -253,6 +253,9 @@ pvr_a7_target_format_ok(VkFormat vk_format)
 {
    if (pvr_rogue_get_pbe_accum_format(vk_format) == 0 /* PVR_PBE_ACCUM_FORMAT_INVALID */)
       return false;
+   /* RGBA16F already supplies the two F16 pairs the clear writes. */
+   if (vk_format == VK_FORMAT_R16G16B16A16_SFLOAT)
+      return true;
    if (vk_format_is_color(vk_format) && !vk_format_is_int(vk_format) &&
        vk_format_get_blocksizebits(vk_format) <= 32)
       return true;

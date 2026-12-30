@@ -2151,7 +2151,9 @@ static void g3_fs_outputs_f16(pco_data *data)
 {
    for (unsigned l = FRAG_RESULT_DATA0; l < FRAG_RESULT_DATA0 + PVR_MAX_COLOR_ATTACHMENTS; l++) {
       const enum pipe_format pf = data->fs.output_formats[l];
-      if (pf == PIPE_FORMAT_NONE)
+      /* Widening a half-float target would change its register count. */
+      if (pf == PIPE_FORMAT_NONE || pf == PIPE_FORMAT_R16_FLOAT ||
+          pf == PIPE_FORMAT_R16G16_FLOAT)
          continue;
       const VkFormat vf = vk_format_from_pipe_format(pf);
       uint32_t src;

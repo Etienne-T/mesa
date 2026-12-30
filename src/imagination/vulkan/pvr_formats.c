@@ -371,6 +371,13 @@ pvr_get_image_format_features2(struct pvr_physical_device *pdevice,
                VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
    }
    PVR_G5P_HOOK(color_format_features, pdevice, vk_format, vk_tiling, flags)
+
+   if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3) &&
+       (vk_format == VK_FORMAT_R16_SFLOAT || vk_format == VK_FORMAT_R16G16_SFLOAT))
+      flags |= VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
+               VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT |
+               VK_FORMAT_FEATURE_2_BLIT_DST_BIT;
+
    /*
     * Apple G9P: textures only in the colour formats its image state is
     * decoded for, so that Zink and others pick one of those (Qt's 8-bit
