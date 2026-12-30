@@ -203,7 +203,8 @@ VkResult PVR_PER_ARCH(CreateImageView)(VkDevice _device,
    }
 
    pvr_adjust_non_compressed_view(image, plane, &info);
-   pvr_g4p_one_level_view(device, image, plane, &info);
+   if (!(PVR_HAS_FEATURE(&device->pdevice->dev_info, apple_g3) && info.is_cube))
+      pvr_g4p_one_level_view(device, image, plane, &info);
 
    if (ycbcr_iview) {
       const VkSamplerYcbcrConversionInfo *pConversion =
