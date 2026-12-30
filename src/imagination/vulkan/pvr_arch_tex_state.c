@@ -291,9 +291,10 @@ VkResult pvr_arch_pack_tex_state(struct pvr_device *device,
           * target, 1 with seven levels in tex_plain); a one-level view of a mipmapped image is one level to it */
          word1.mipmaps_present = info->mipmaps_present &&
                                  (!PVR_HAS_FEATURE(dev_info, apple_g4p) || info->mip_levels > 1 ||
-                                  /* A7 ETC2/EAC views keep the chain base even for one level.
-                                   * Preserve baselevel addressing and the full face stride. */
-                                  (PVR_HAS_FEATURE(dev_info, apple_g3) && vk_format_is_compressed(info->format)));
+                                  /* Keep the chain for A7 face strides and nonzero 3D bases. */
+                                  (PVR_HAS_FEATURE(dev_info, apple_g3) &&
+                                   (vk_format_is_compressed(info->format) ||
+                                    info->is_cube || (iview_type == VK_IMAGE_VIEW_TYPE_3D && info->base_level))));
          word1.baselevel = info->base_level;
 
          if (iview_type == VK_IMAGE_VIEW_TYPE_3D ||
