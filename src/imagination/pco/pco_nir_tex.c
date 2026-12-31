@@ -568,6 +568,18 @@ static bool lower_tex(nir_builder *b, nir_tex_instr *tex, void *cb_data)
        tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
       assert(!tex_src_is_float(tex, nir_tex_src_coord));
 
+      /* The A7 clamps the index to the row, which can be longer than the
+       * buffer. Helper invocations can have an index outside the buffer.
+       */
+      if (PVR_HAS_FEATURE(dev_info, apple_g3)) {
+         nir_def *elems =
+            nir_channel(b, tex_meta, PCO_IMAGE_META_BUFFER_ELEMS);
+
+         tex_srcs[nir_tex_src_coord] = nir_umin(b,
+                                                tex_srcs[nir_tex_src_coord],
+                                                nir_iadd_imm(b, elems, -1));
+      }
+
       tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
       params.sampler_dim = tex->sampler_dim;
       tex_srcs[nir_tex_src_coord] =
