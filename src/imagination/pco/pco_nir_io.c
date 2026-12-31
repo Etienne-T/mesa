@@ -170,7 +170,7 @@ static bool preload_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *cb_data
    const pco_descriptor_set_data *desc_set_data =
       &common->desc_sets[res.desc_set];
    if (!desc_set_data->bindings || res.binding >= desc_set_data->binding_count ||
-       !desc_set_data->bindings[res.binding].can_preload_ubo)
+       !desc_set_data->bindings[res.binding].ubo_preload_limit)
       return false;
 
    unsigned offset;
@@ -180,7 +180,7 @@ static bool preload_ubo(nir_builder *b, nir_intrinsic_instr *intr, void *cb_data
 
    unsigned first = offset / sizeof(uint32_t);
    unsigned end = first + intr->def.num_components;
-   if (end > PCO_UBO_PRELOAD_MAX_DWORDS)
+   if (end > desc_set_data->bindings[res.binding].ubo_preload_limit)
       return false;
 
    pco_ubo_preload *preload =

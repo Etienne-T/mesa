@@ -2707,13 +2707,15 @@ static void pvr_init_descriptors(pco_data *data,
          binding_data->is_inline_ubo = layout_binding->type ==
                                        VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK;
 
-         binding_data->can_preload_ubo =
+         const bool can_preload_ubo =
             (nir->info.stage == MESA_SHADER_VERTEX ||
              nir->info.stage == MESA_SHADER_FRAGMENT) &&
             (layout_binding->type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER ||
              layout_binding->type ==
                 VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC) &&
             layout_binding->descriptor_count == 1;
+         binding_data->ubo_preload_limit =
+            can_preload_ubo ? PCO_UBO_PRELOAD_MAX_DWORDS : 0;
       }
    }
 }
@@ -3496,6 +3498,12 @@ pvr_graphics_shaders_compile(struct pvr_device *const device,
    struct vk_pipeline_layout *layout = gfx_pipeline->base.layout;
    pco_ctx *pco_ctx = device->pdevice->pco_ctx;
 
+   unsigned fs_preload_limit = PCO_UBO_PRELOAD_MAX_DWORDS;
+   unsigned fs_set = 0, fs_binding = 0;
+   void *shader_mem_ctx;
+
+retry:
+   shader_mem_ctx = ralloc_context(NULL);
    nir_shader *producer = NULL;
    nir_shader *consumer = NULL;
    pco_data shader_data[MESA_SHADER_STAGES] = { 0 };
@@ -3504,7 +3512,6 @@ pvr_graphics_shaders_compile(struct pvr_device *const device,
    pco_shader *pco_shaders[MESA_SHADER_STAGES] = { 0 };
    pco_shader **vs = &pco_shaders[MESA_SHADER_VERTEX];
    pco_shader **fs = &pco_shaders[MESA_SHADER_FRAGMENT];
-   void *shader_mem_ctx = ralloc_context(NULL);
 
    VkResult result;
 
@@ -3579,6 +3586,12 @@ pvr_graphics_shaders_compile(struct pvr_device *const device,
                                  state,
                                  mrt_setup);
 
+      if (stage == MESA_SHADER_FRAGMENT &&
+          fs_preload_limit < PCO_UBO_PRELOAD_MAX_DWORDS) {
+         pco_descriptor_set_data *set = &shader_data[stage].common.desc_sets[fs_set];
+         set->bindings[fs_binding].ubo_preload_limit = fs_preload_limit;
+      }
+
       const struct lower_ycbcr_state ycbcr_state = {
          .set_layout_count = layout->set_count,
          .set_layouts = layout->set_layouts,
@@ -3618,6 +3631,25 @@ pvr_graphics_shaders_compile(struct pvr_device *const device,
       }
 
       if (a7 && shader_data[stage].common.shareds > PVR_A7_MAX_SHAREDS) {
+         const pco_common_data *common = &shader_data[stage].common;
+         const unsigned excess = common->shareds - PVR_A7_MAX_SHAREDS;
+         const pco_ubo_preload *ubo = &common->ubo_preloads[0];
+
+         /* Retry once from SPIR-V so the displaced loads go through normal
+          * robustness and descriptor lowering. Keep whole vec4 boundaries.
+          */
+         if (stage == MESA_SHADER_FRAGMENT && common->ubo_preload_count == 1 &&
+             fs_preload_limit == PCO_UBO_PRELOAD_MAX_DWORDS &&
+             excess <= ubo->range.count) {
+            fs_set = ubo->desc_set;
+            fs_binding = ubo->binding;
+            fs_preload_limit = (ubo->first + ubo->range.count - excess) & ~3U;
+            pvr_pipeline_destroy_shader_data(&shader_data[MESA_SHADER_VERTEX], true);
+            pvr_pipeline_destroy_shader_data(&shader_data[MESA_SHADER_FRAGMENT], false);
+            ralloc_free(shader_mem_ctx);
+            goto retry;
+         }
+
          mesa_loge("pvr/g3: %s needs %u shared registers (limit %u)",
                    mesa_shader_stage_name(stage),
                    shader_data[stage].common.shareds,

@@ -190,7 +190,8 @@ typedef struct _pco_binding_data {
    /** Whether the descriptor binding is an inline uniform block. */
    bool is_inline_ubo;
 
-   bool can_preload_ubo;
+   /** Exclusive upper bound in dwords, zero disables preloading. */
+   uint8_t ubo_preload_limit;
 } pco_binding_data;
 
 /** PCO descriptor set data. */
