@@ -851,11 +851,11 @@ is_format_color_renderable(const struct gl_context *ctx, mesa_format format,
       return _mesa_has_EXT_texture_rg(ctx);
    case GL_R16F:
    case GL_RG16F:
-      return _mesa_is_gles3(ctx) ||
+      return _mesa_has_EXT_color_buffer_float(ctx) ||
              (_mesa_has_EXT_color_buffer_half_float(ctx) &&
               _mesa_has_EXT_texture_rg(ctx));
    case GL_RGBA16F:
-      return _mesa_is_gles3(ctx) ||
+      return _mesa_has_EXT_color_buffer_float(ctx) ||
              _mesa_has_EXT_color_buffer_half_float(ctx);
    case GL_RGBA32F:
       return _mesa_has_EXT_color_buffer_float(ctx);
@@ -2580,7 +2580,7 @@ _mesa_base_fbo_format(const struct gl_context *ctx, GLenum internalFormat)
       return ((_mesa_is_desktop_gl(ctx) &&
                ctx->Extensions.ARB_texture_rg &&
                ctx->Extensions.ARB_texture_float) ||
-              _mesa_is_gles3(ctx) /* EXT_color_buffer_float */ ||
+              _mesa_has_EXT_color_buffer_float(ctx) ||
               (_mesa_has_EXT_color_buffer_half_float(ctx) &&
                _mesa_has_EXT_texture_rg(ctx)))
          ? GL_RED : 0;
@@ -2594,7 +2594,7 @@ _mesa_base_fbo_format(const struct gl_context *ctx, GLenum internalFormat)
       return ((_mesa_is_desktop_gl(ctx) &&
                ctx->Extensions.ARB_texture_rg &&
                ctx->Extensions.ARB_texture_float) ||
-              _mesa_is_gles3(ctx) /* EXT_color_buffer_float */ ||
+              _mesa_has_EXT_color_buffer_float(ctx) ||
               (_mesa_has_EXT_color_buffer_half_float(ctx) &&
                _mesa_has_EXT_texture_rg(ctx)))
          ? GL_RG : 0;
@@ -2613,7 +2613,7 @@ _mesa_base_fbo_format(const struct gl_context *ctx, GLenum internalFormat)
          ? GL_RGB : 0;
    case GL_RGBA16F:
       return (_mesa_has_ARB_texture_float(ctx) ||
-              _mesa_is_gles3(ctx) ||
+              _mesa_has_EXT_color_buffer_float(ctx) ||
               _mesa_has_EXT_color_buffer_half_float(ctx))
          ? GL_RGBA : 0;
    case GL_RGBA32F:
