@@ -950,7 +950,7 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
    }
    if (!pvr_a7_target_format_ok(f) ||
        (!dont_care && hw_render->color_init[0].index >= info->clear_value_count))
-      return G5P_REFUSE(cmd_buffer, "an A7 clear of %s (32-bit accumulation or F16-per-channel formats only)", vk_Format_to_str(f));
+      return G5P_REFUSE(cmd_buffer, "an A7 clear of %s (at most two output words)", vk_Format_to_str(f));
 
    /* the colour in the PBE's source format (upstream pvr_setup_pbe_state()): without usc_f16sop_u8, as on the A7,
     * an 8-bit UNORM target takes F16 per channel, two output registers {R | G << 16, B | A << 16}. Overlay 7
@@ -964,7 +964,7 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
                                          PVR_HAS_FEATURE(&device->pdevice->dev_info, usc_f16sop_u8) &&
                                             (vk_format_is_unorm(f) || vk_format_is_snorm(f)),
                                          &src_format, &gamma);
-   unsigned nwords = 1;
+   unsigned nwords;
    if (src_format == ROGUE_PBESTATE_SOURCE_FORMAT_F16_PER_CHANNEL) {
       /* Blending reads the clear from the tile before the PBE converts it
        * to the target format. Keep UNORM values in range in the tile too.
@@ -978,6 +978,7 @@ g5p_a7_clear(struct pvr_cmd_buffer *cmd_buffer, const struct pvr_renderpass_hwse
       nwords = 2;
    } else {
       pvr_get_hw_clear_color(f, *cv, words);
+      nwords = DIV_ROUND_UP(pvr_get_pbe_accum_format_size_in_bytes(f), sizeof(words[0]));
    }
    const struct pvr_usc_template *clear =
       pvr_usc_template_a7_clear(&device->usc_templates, device->pdevice->pco_ctx, nwords);

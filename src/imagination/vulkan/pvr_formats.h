@@ -247,6 +247,7 @@ uint32_t pvr_get_pbe_accum_format_size_in_bytes(VkFormat vk_format);
  * UNORM, 16-bit float, 8-bit UNORM): without usc_f16sop_u8 those take the same
  * F16 pairs as its draws (pvr_arch_pipeline.c, g3_fs_outputs_f16()) and the PBE
  * packs them, adding the gamma for sRGB (pvr_arch_g5p.c).
+ * Packed integer clears can use both 32-bit output registers directly.
  */
 static inline bool
 pvr_a7_target_format_ok(VkFormat vk_format)
@@ -259,7 +260,9 @@ pvr_a7_target_format_ok(VkFormat vk_format)
    if (vk_format_is_color(vk_format) && !vk_format_is_int(vk_format) &&
        vk_format_get_blocksizebits(vk_format) <= 32)
       return true;
-   return pvr_get_pbe_accum_format_size_in_bytes(vk_format) == 4;
+
+   const uint32_t bytes = pvr_get_pbe_accum_format_size_in_bytes(vk_format);
+   return vk_format_is_int(vk_format) ? bytes <= 8 : bytes == 4;
 }
 void pvr_get_hw_clear_color(VkFormat vk_format,
                             VkClearColorValue value,
