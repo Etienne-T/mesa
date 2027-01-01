@@ -378,6 +378,17 @@ pvr_get_image_format_features2(struct pvr_physical_device *pdevice,
                VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT |
                VK_FORMAT_FEATURE_2_BLIT_DST_BIT;
 
+   /* A7 draws use Rogue packing. Both tables must support the target. */
+   if (PVR_HAS_FEATURE(&pdevice->dev_info, apple_g3) &&
+       (pvr_format->bind & PVR_BIND_RENDER_TARGET) &&
+       vk_format_is_int(vk_format) &&
+       pvr_a7_target_format_ok(vk_format)) {
+      const struct pvr_g5p_format *row = pvr_g5p_format_find(vk_format);
+      if (row && (pvr_g5p_format_flags(row, false) & PVR_G5P_FMT_RENDER))
+         flags |= VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
+                  VK_FORMAT_FEATURE_2_BLIT_DST_BIT;
+   }
+
    /*
     * Apple G9P: textures only in the colour formats its image state is
     * decoded for, so that Zink and others pick one of those (Qt's 8-bit
