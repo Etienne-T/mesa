@@ -683,6 +683,7 @@ PVR_PER_ARCH(g5p_device_finish)(struct pvr_device *device)
    const VkDevice vk_dev = pvr_device_to_handle(device);
    for (unsigned i = 0; i < device->g5p->clear_count; i++)
       device->vk.dispatch_table.DestroyPipeline(vk_dev, device->g5p->clear[i].pipeline, NULL);
+   vk_free(&device->vk.alloc, device->g5p->clear);
    if (device->g5p->clear_layout)
       device->vk.dispatch_table.DestroyPipelineLayout(vk_dev, device->g5p->clear_layout, NULL);
    simple_mtx_destroy(&device->g5p->clear_lock);

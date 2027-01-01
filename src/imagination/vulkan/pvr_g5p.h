@@ -281,7 +281,8 @@ struct pvr_g5p_device {
       uint8_t write_mask;
       uint8_t samples;
       VkPipeline pipeline;
-   } clear[16];
+   } *clear;
+   unsigned clear_capacity;
    unsigned clear_count;
    /* vk_meta: image blits as fragment work (pvr_arch_g5p_meta.c) */
    struct vk_meta_device meta;
