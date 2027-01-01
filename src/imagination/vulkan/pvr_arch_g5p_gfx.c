@@ -1699,9 +1699,18 @@ g5p_clear_pipeline(struct pvr_cmd_buffer *cmd_buffer, VkFormat format, uint8_t w
          pipe = gd->clear[i].pipeline;
    if (pipe)
       goto done;
-   if (gd->clear_count == ARRAY_SIZE(gd->clear)) {
-      result = G5P_REFUSE(cmd_buffer, "a clear quad of a %u-th colour format and write mask", gd->clear_count + 1);
-      goto done;
+   /* Pipelines may still be referenced by recorded command buffers. */
+   if (gd->clear_count == gd->clear_capacity) {
+      const unsigned capacity = gd->clear_capacity ? gd->clear_capacity * 2 : 16;
+      void *clear = vk_realloc(&device->vk.alloc, gd->clear,
+                               capacity * sizeof(*gd->clear), 8,
+                               VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+      if (!clear) {
+         result = vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+         goto done;
+      }
+      gd->clear = clear;
+      gd->clear_capacity = capacity;
    }
    if (!gd->clear_layout) {
       const VkPushConstantRange range = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16 };
