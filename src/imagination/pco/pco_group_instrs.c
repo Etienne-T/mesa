@@ -188,6 +188,9 @@ static void pco_instr_to_igrp(pco_builder *b,
                               pco_igrp *igrp,
                               unsigned *offset_bytes)
 {
+   /* An integer test treats the sign bit of -0.0 as a negative value. */
+   const bool a7_fsign = instr->op == PCO_OP_FSIGN && pco_igrp_is_a7(igrp);
+
    /* The A7's NE test is broken. Invert ordered equality instead, so
     * unordered operands compare unequal. Remember the choice before
     * pco_map_igrp() consumes instr.
@@ -209,6 +212,10 @@ static void pco_instr_to_igrp(pco_builder *b,
       assert(pco_ref_get_io(mov->src[2]) == PCO_IO_IS4);
       SWAP(mov->src[1], igrp->iss.is[4]);
    }
+
+   if (a7_fsign)
+      pco_instr_set_tst_type_main(igrp->instrs[PCO_OP_PHASE_2_TST],
+                                  PCO_TST_TYPE_MAIN_F32);
 
    calc_lengths(igrp, offset_bytes);
    pco_builder_insert_igrp(b, igrp);
